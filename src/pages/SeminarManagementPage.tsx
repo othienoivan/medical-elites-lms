@@ -65,6 +65,27 @@ const schedule = [
   ["Sat 7 Nov", "Extension", "Departmental consolidation, teach-backs, theory assessment and practical briefing"],
   ["Sun 8 Nov", "Extension", "Career guidance, professional updates, theory assessment and provisional nominations"],
 ] as const;
+const committeeRoleTemplates = [
+  { role: "Chairperson", responsibilities: "Provide overall leadership and accountability to school management; lead theory and practical planning; present the programme, budget and major decisions; assign owners and deadlines; resolve escalations; monitor quality, expenditure and readiness; authorise delegated changes; present the final report.\n\nKey deliverables: Approved implementation plan, readiness updates and final management report." },
+  { role: "Vice Chairperson", responsibilities: "Coordinate implementation and maintain the master action tracker; deputise for the Chairperson; track tasks, deadlines and decisions; follow up actions; coordinate briefings, problem-solving and contingencies; ensure continuing and extension students are accommodated.\n\nKey deliverables: Updated action tracker, progress summaries and daily issue log." },
+  { role: "Committee Secretary", responsibilities: "Maintain official records and correspondence; prepare meeting notices and agendas; record and circulate minutes, decisions and deadlines; maintain the correspondence register, approved programme, budget, decisions and committee contacts.\n\nKey deliverables: Meeting minutes, correspondence register and organised official records." },
+  { role: "Academic Coordinator", responsibilities: "Coordinate academic planning across all departments; identify practical skills first and develop supporting theory; review content for programme and year; consolidate programmes; moderate questions, model answers and practical checklists; ensure teaching prepares students for assessed tasks; consolidate learning results.\n\nKey deliverables: Academic programme, learning outcomes, moderated questions and practical assessment package." },
+  { role: "Speakers and Facilitators Coordinator", responsibilities: "Identify, invite and confirm suitable speakers and practical facilitators; maintain contacts, topics and times; brief facilitators; collect materials; arrange backups; communicate technical, travel and welfare needs; confirm arrivals and prepare appreciation letters.\n\nKey deliverables: Confirmed facilitator register, briefing materials and backup list." },
+  { role: "Competition and Assessment Coordinator", responsibilities: "Manage fair competitions; publish eligibility, team sizes, scoring criteria, time limits and tie-breaks; provide equivalent opportunities; secure questions and guides; arrange and calibrate judges, timekeepers and scorekeepers; approve practical checklists and safety criteria; verify scores and manage queries; keep official results separate from audience scores.\n\nKey deliverables: Competition rules, judging schedule, verified score sheets and final results." },
+  { role: "Finance Coordinator", responsibilities: "Prepare and control the approved budget; distinguish confirmed and expected funding; track spending and supporting documents; maintain receipts and payment records; report gaps or overspending; reconcile income, expenditure and obligations.\n\nKey deliverables: Approved budget, expenditure tracker and reconciled financial report." },
+  { role: "Sponsorship and Partnerships Coordinator", responsibilities: "Identify partners and prepare approved sponsorship requests; track approaches, commitments and support; coordinate money with Finance and materials with Logistics; agree approved recognition; refer sponsored teaching to Academic; disclose conflicts and prepare acknowledgements.\n\nKey deliverables: Sponsorship register, written agreements and acknowledgement record." },
+  { role: "Logistics and Venue Coordinator", responsibilities: "Confirm venue capacity; allocate rooms and practical stations; arrange seating, signage, movement and clear exits; inventory equipment and consumables; coordinate delivery, storage, issue and return; set up approved stations; coordinate cleaning, waste and restoration.\n\nKey deliverables: Venue plan, inventory, setup checklist and materials return register." },
+  { role: "ICT and Technical Support Coordinator", responsibilities: "Test projection, sound, computers, connectivity and backup power; check presentation files and offline copies; test registration, quizzes, scoring, leaderboards and audience access; restrict official access; retain backups; prepare paper fallbacks; support authorised display of answers and rubrics.\n\nKey deliverables: Technical readiness checklist, tested systems and fallback arrangements." },
+  { role: "Welfare Coordinator", responsibilities: "Estimate and arrange approved water, refreshments and meals; collect dietary and accessibility needs; coordinate guest welfare with Protocol; schedule services without disrupting learning; monitor sanitation and water; confirm delivery before financial accountability.\n\nKey deliverables: Daily welfare plan, catering quantities and service confirmation records." },
+  { role: "Protocol and Programme Coordinator", responsibilities: "Prepare the running order; brief the master of ceremonies, chairs, ushers and timekeepers; confirm guest details, speaking order and seating; receive guests; ensure speakers and judges are ready; enforce timing; coordinate transitions and authorised changes; organise awards from verified results.\n\nKey deliverables: Running order, protocol list and session duty roster." },
+  { role: "Safety and First Aid Coordinator", responsibilities: "Review venue and station risks; confirm first-aid supplies, responders, emergency contacts and referrals; brief officials on emergency and incident procedures; check simulated practical activities; record incidents and near misses; suspend and escalate unsafe activities.\n\nKey deliverables: Safety checklist, emergency contact sheet and incident register." },
+  { role: "Publicity Coordinator", responsibilities: "Prepare approved communications, posters and programme summaries; communicate dates, venues, attendance and deadlines; issue separate information for continuing and extension students; work through departments and student representatives; correct inaccurate notices; publish only authorised photographs and results.\n\nKey deliverables: Communication plan, approved materials and announcement record." },
+  { role: "Documentation and Reporting Coordinator", responsibilities: "Securely organise programmes, materials, attendance, results and evaluations; collect departmental reports and recording consent; maintain authorised media; prepare and issue certificates from verified records; maintain the certificate register; compile and archive the final report.\n\nKey deliverables: Seminar archive, certificate register and consolidated final report." },
+  { role: "Registration and Attendance Coordinator", responsibilities: "Prepare verified participant lists; remove duplicates; check morning and afternoon attendance; treat automated attendance as provisional until verified; maintain paper alternatives; correct records; calculate timetable-based eligibility; send verified names for certificates and protect personal information.\n\nKey deliverables: Participant register, verified attendance and certificate eligibility list." },
+  { role: "Monitoring and Evaluation Coordinator", responsibilities: "Prepare baseline, endline and evaluation tools; monitor delivery and participation; collect feedback from students, tutors, facilitators and judges; identify corrections during delivery; summarise learning and operational results and recommend improvements.\n\nKey deliverables: Evaluation tools, feedback summaries and final evaluation report." },
+  { role: "Departmental Track Coordinator", responsibilities: "Lead delivery for Nursing, Midwifery, Pharmacy, Medical Laboratory or Clinical Medicine; consult tutors; select priority skills and supporting theory; coordinate questions, answers, cases, checklists, resources and facilitators; organise categories, teams and rotations; support extension provision; submit verified results and reports.\n\nKey deliverables: Departmental academic package, resource list, team register and delivery report." },
+  { role: "Programme Student Representative", responsibilities: "Link programme students with the committee; share approved notices, attendance days, venues and preparation tasks; collect questions, accessibility needs and logistical concerns; encourage attendance and participation; refer registration errors; communicate consolidated feedback; do not alter official rules or results.\n\nKey deliverables: Programme communication updates and consolidated student concerns." },
+] as const;
 const initialState: SeminarState = {
   tasks: [
     {
@@ -357,8 +378,8 @@ function CheckCloud() {
 
 function Committee({ seminarId, members, tasks, institutionId }: { seminarId:string; members: CommitteeMember[]; tasks: CommitteeTask[]; institutionId: string }) {
   const [email, setEmail] = useState(""),
-    [role, setRole] = useState("Committee Member"),
-    [responsibilities, setResponsibilities] = useState(""),
+    [role, setRole] = useState<string>(committeeRoleTemplates[1].role),
+    [responsibilities, setResponsibilities] = useState<string>(committeeRoleTemplates[1].responsibilities),
     [candidate, setCandidate] = useState<{
       uid: string;
       fullName: string;
@@ -387,31 +408,37 @@ function Committee({ seminarId, members, tasks, institutionId }: { seminarId:str
           <div className="mt-4 space-y-3 rounded-xl border p-4">
             <b>{candidate.fullName}</b>
             <p className="text-sm text-slate-500">{candidate.email}</p>
-            <select className={inputClass} value={role} onChange={(e) => setRole(e.target.value)}>
-              <option>Vice Chairperson</option>
-              <option>Academic and Speakers</option>
-              <option>Finance and Sponsorship</option>
-              <option>Logistics and Venue</option>
-              <option>Welfare and Protocol</option>
-              <option>Publicity and Documentation</option>
-                <option>Attendance Officer</option>
-              <option>Track Coordinator</option>
-              <option>Judge</option>
-              <option>Committee Member</option>
+            <select className={inputClass} value={role} onChange={(e) => {
+              const selected = committeeRoleTemplates.find((template) => template.role === e.target.value);
+              setRole(e.target.value);
+              if (selected) setResponsibilities(selected.responsibilities);
+            }}>
+              {committeeRoleTemplates.map((template) => <option key={template.role}>{template.role}</option>)}
             </select>
             <textarea className={`${inputClass} min-h-24`} value={responsibilities} onChange={(e) => setResponsibilities(e.target.value)} placeholder="Specific responsibilities" />
+            <details className="rounded-xl bg-slate-50 p-3 text-sm">
+              <summary className="cursor-pointer font-bold">View all 19 role templates</summary>
+              <div className="mt-3 max-h-80 space-y-4 overflow-y-auto">
+                {committeeRoleTemplates.map((template) => <div key={template.role}><b>{template.role}</b><p className="mt-1 whitespace-pre-line text-slate-600">{template.responsibilities}</p></div>)}
+              </div>
+            </details>
             <Button
               onClick={async () => {
-                await authoriseCommitteeMember(seminarId, {
-                  ...candidate,
-                  role,
-                  responsibilities,
-                  active: true,
-                  institutionId: candidate.institutionId || null,
-                });
-                setCandidate(null);
-                setEmail("");
-                setMessage("Committee member authorised.");
+                try {
+                  setMessage("Authorising committee member...");
+                  await authoriseCommitteeMember(seminarId, {
+                    ...candidate,
+                    role,
+                    responsibilities,
+                    active: true,
+                    institutionId: candidate.institutionId || null,
+                  });
+                  setCandidate(null);
+                  setEmail("");
+                  setMessage("Committee member authorised.");
+                } catch (error) {
+                  setMessage(error instanceof Error ? error.message : "Committee authorisation failed. Please try again.");
+                }
               }}
             >
               Authorise member
@@ -432,7 +459,7 @@ function Committee({ seminarId, members, tasks, institutionId }: { seminarId:str
               </div>
               <p className="mt-2 text-sm">{m.responsibilities || "No responsibilities recorded."}</p>
               {m.active && (
-                <button className="mt-3 text-sm font-bold text-red-700" onClick={() => void revokeCommitteeMember(seminarId, m.uid)}>
+                <button className="mt-3 text-sm font-bold text-red-700" onClick={() => void revokeCommitteeMember(seminarId, m.uid).then(() => setMessage("Committee access revoked.")).catch((error: unknown) => setMessage(error instanceof Error ? error.message : "Unable to revoke committee access."))}>
                   Revoke access
                 </button>
               )}

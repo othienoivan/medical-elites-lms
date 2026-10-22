@@ -53,10 +53,11 @@ test("seminar competition publishes two-judge averages, checklists and separate 
 });
 
 test("seminar hub creates and lists independently owned dynamic events", async () => {
-  const [hub, service, competition, routes, rules] = await Promise.all([
+  const [hub, service, competition, functions, routes, rules] = await Promise.all([
     readFile("src/pages/SeminarHubPage.tsx", "utf8"),
     readFile("src/firebase/seminars.ts", "utf8"),
     readFile("src/firebase/seminarCompetition.ts", "utf8"),
+    readFile("functions/src/index.ts", "utf8"),
     readFile("src/routes/AppRouter.tsx", "utf8"),
     readFile("firestore.rules", "utf8"),
   ]);
@@ -70,22 +71,31 @@ test("seminar hub creates and lists independently owned dynamic events", async (
   assert.doesNotMatch(competition, /kawempe-2026/);
   assert.doesNotMatch(rules, /kawempe-2026/);
   assert.match(routes, /path="\/seminar\/:seminarId"/);
-  assert.match(service, /`\$\{seminarId\}_\$\{uid\}`/);
+  assert.match(functions, /`\$\{seminarId\}_\$\{memberUid\}`/);
   assert.match(competition, /`\$\{seminarId\}_\$\{input\.participantId\}_\$\{input\.judgeUid\}`/);
 });
 
 test("seminar owner can authorise committee members and assign tracked responsibilities", async () => {
-  const [page, service, rules] = await Promise.all([
+  const [page, service, functions, rules] = await Promise.all([
     readFile("src/pages/SeminarManagementPage.tsx", "utf8"),
     readFile("src/firebase/seminars.ts", "utf8"),
+    readFile("functions/src/index.ts", "utf8"),
     readFile("firestore.rules", "utf8"),
   ]);
   assert.match(page, /Authorise committee members/);
   assert.match(page, /Assign committee tasks/);
   assert.match(page, /Revoke access/);
+  assert.match(page, /View all 19 role templates/);
+  assert.match(page, /Competition and Assessment Coordinator/);
+  assert.match(page, /ICT and Technical Support Coordinator/);
+  assert.match(page, /Programme Student Representative/);
   assert.match(service, /findCommitteeCandidate/);
-  assert.match(service, /arrayUnion\(member\.uid\)/);
-  assert.match(service, /arrayRemove\(uid\)/);
+  assert.match(service, /authoriseSeminarCommitteeMember/);
+  assert.match(service, /revokeSeminarCommitteeMember/);
+  assert.doesNotMatch(service, /getDoc\(legacy\)/);
+  assert.match(functions, /FieldValue\.arrayUnion\(memberUid\)/);
+  assert.match(functions, /FieldValue\.arrayRemove\(memberUid\)/);
+  assert.match(functions, /db\.batch\(\)/);
   assert.match(rules, /match \/seminarCommittee\/\{memberId\}/);
   assert.match(rules, /match \/seminarCommitteeTasks\/\{taskId\}/);
   assert.match(rules, /affectedKeys\(\)\.hasOnly\(\['status','updatedAt'\]\)/);
@@ -119,7 +129,7 @@ test("audience links support registration, verified attendance, browser question
   assert.match(manager, /Multiple-choice question/);
   assert.match(manager, /Short-answer question/);
   assert.match(manager, /Long-answer question/);
-  assert.match(management, /Attendance Officer/);
+  assert.match(management, /Registration and Attendance Coordinator/);
   assert.match(live, /Register attendance/);
   assert.match(live, /Audience question leaderboard/);
   assert.match(service, /seminarAudienceLeaderboard/);

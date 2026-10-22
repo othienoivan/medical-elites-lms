@@ -5009,6 +5009,83 @@ export const findSeminarCommitteeCandidate = onCall(
   },
 );
 
+const SEMINAR_COMMITTEE_ROLES = new Set([
+  "Chairperson", "Vice Chairperson", "Committee Secretary", "Academic Coordinator",
+  "Speakers and Facilitators Coordinator", "Competition and Assessment Coordinator",
+  "Finance Coordinator", "Sponsorship and Partnerships Coordinator", "Logistics and Venue Coordinator",
+  "ICT and Technical Support Coordinator", "Welfare Coordinator", "Protocol and Programme Coordinator",
+  "Safety and First Aid Coordinator", "Publicity Coordinator", "Documentation and Reporting Coordinator",
+  "Registration and Attendance Coordinator", "Monitoring and Evaluation Coordinator",
+  "Departmental Track Coordinator", "Programme Student Representative",
+]);
+
+async function assertSeminarOwner(uid: string, seminarId: string) {
+  const [profile, seminar] = await Promise.all([
+    assertTutorProfile(uid),
+    db.collection("seminars").doc(seminarId).get(),
+  ]);
+  if (!seminar.exists || (String(profile.get("role") ?? "") !== "admin" && seminar.get("ownerUid") !== uid)) {
+    throw new HttpsError("permission-denied", "Only the seminar owner can manage committee access.");
+  }
+  return seminar;
+}
+
+/** Atomically authorises a verified tutor/admin without relying on browser Firestore permissions. */
+export const authoriseSeminarCommitteeMember = onCall(
+  { region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
+    const input = (request.data ?? {}) as Record<string, unknown>;
+    const seminarId = financeText(input.seminarId, 180);
+    const memberInput = input.member && typeof input.member === "object" ? input.member as Record<string, unknown> : {};
+    const memberUid = financeText(memberInput.uid, 180);
+    const role = financeText(memberInput.role, 160);
+    const responsibilities = financeText(memberInput.responsibilities, 12000);
+    if (!seminarId || !memberUid) throw new HttpsError("invalid-argument", "A seminar and committee member are required.");
+    if (!SEMINAR_COMMITTEE_ROLES.has(role)) throw new HttpsError("invalid-argument", "Choose a recognised seminar committee role.");
+    const seminar = await assertSeminarOwner(request.auth.uid, seminarId);
+    const candidate = await db.collection("users").doc(memberUid).get();
+    if (!candidate.exists || !["tutor", "admin"].includes(String(candidate.get("role") ?? ""))) {
+      throw new HttpsError("failed-precondition", "The selected account is no longer eligible for committee access.");
+    }
+    const memberRef = db.collection("seminarCommittee").doc(`${seminarId}_${memberUid}`);
+    const batch = db.batch();
+    batch.set(memberRef, {
+      seminarId,
+      memberUid,
+      fullName: financeText(candidate.get("fullName") ?? candidate.get("email"), 240) || "Committee member",
+      email: financeText(candidate.get("email"), 320),
+      institutionId: financeText(candidate.get("institutionId"), 180) || null,
+      role,
+      responsibilities,
+      active: true,
+      updatedAt: FieldValue.serverTimestamp(),
+    }, { merge: true });
+    batch.update(seminar.ref, { committeeUids: FieldValue.arrayUnion(memberUid), updatedAt: FieldValue.serverTimestamp() });
+    await batch.commit();
+    return { ok: true as const };
+  },
+);
+
+/** Atomically revokes committee access while retaining the member's audit record. */
+export const revokeSeminarCommitteeMember = onCall(
+  { region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
+    const input = (request.data ?? {}) as Record<string, unknown>;
+    const seminarId = financeText(input.seminarId, 180);
+    const memberUid = financeText(input.uid, 180);
+    if (!seminarId || !memberUid) throw new HttpsError("invalid-argument", "A seminar and committee member are required.");
+    const seminar = await assertSeminarOwner(request.auth.uid, seminarId);
+    const memberRef = db.collection("seminarCommittee").doc(`${seminarId}_${memberUid}`);
+    const batch = db.batch();
+    batch.set(memberRef, { seminarId, memberUid, active: false, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    batch.update(seminar.ref, { committeeUids: FieldValue.arrayRemove(memberUid), updatedAt: FieldValue.serverTimestamp() });
+    await batch.commit();
+    return { ok: true as const };
+  },
+);
+
 /** Returns a privacy-limited seminar directory for signed-in learners. */
 export const searchPublicSeminars = onCall(
   {region:"us-central1",timeoutSeconds:30,memory:"256MiB",enforceAppCheck:false},

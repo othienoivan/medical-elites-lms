@@ -1,4 +1,4 @@
-import { arrayRemove, arrayUnion, collection, doc, getDoc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, type Unsubscribe } from "firebase/firestore";
+import { collection, doc, getDoc, onSnapshot, query, serverTimestamp, setDoc, updateDoc, where, type Unsubscribe } from "firebase/firestore";
 import { httpsCallable } from "firebase/functions";
 import { db, functions } from "../config/firebase";
 
@@ -36,9 +36,14 @@ export async function findCommitteeCandidate(seminarId:string,email:string){
 }
 export function watchCommittee(seminarId:string,setter:(rows:CommitteeMember[])=>void){return onSnapshot(query(collection(db,"seminarCommittee"),where("seminarId","==",seminarId)),s=>setter(s.docs.map(d=>({uid:String(d.data().memberUid||d.id),...d.data()}) as CommitteeMember)))}
 export function watchCommitteeTasks(seminarId:string,setter:(rows:CommitteeTask[])=>void){return onSnapshot(query(collection(db,"seminarCommitteeTasks"),where("seminarId","==",seminarId)),s=>setter(s.docs.map(d=>({id:d.id,...d.data()}) as CommitteeTask)))}
-async function committeeMemberDoc(seminarId:string,uid:string){const legacy=doc(db,"seminarCommittee",uid);const snapshot=await getDoc(legacy);return snapshot.exists()&&snapshot.data().seminarId===seminarId?legacy:doc(db,"seminarCommittee",`${seminarId}_${uid}`)}
-export async function authoriseCommitteeMember(seminarId:string,member:CommitteeMember){await setDoc(await committeeMemberDoc(seminarId,member.uid),{...member,memberUid:member.uid,seminarId,updatedAt:serverTimestamp()});await updateDoc(seminarDoc(seminarId),{committeeUids:arrayUnion(member.uid),updatedAt:serverTimestamp()})}
-export async function revokeCommitteeMember(seminarId:string,uid:string){await updateDoc(await committeeMemberDoc(seminarId,uid),{active:false,updatedAt:serverTimestamp()});await updateDoc(seminarDoc(seminarId),{committeeUids:arrayRemove(uid),updatedAt:serverTimestamp()})}
+export async function authoriseCommitteeMember(seminarId:string,member:CommitteeMember){
+  const call=httpsCallable<{seminarId:string;member:CommitteeMember},{ok:true}>(functions,"authoriseSeminarCommitteeMember");
+  await call({seminarId,member});
+}
+export async function revokeCommitteeMember(seminarId:string,uid:string){
+  const call=httpsCallable<{seminarId:string;uid:string},{ok:true}>(functions,"revokeSeminarCommitteeMember");
+  await call({seminarId,uid});
+}
 export async function saveCommitteeTask(seminarId:string,task:Omit<CommitteeTask,"id">){const ref=doc(collection(db,"seminarCommitteeTasks"));await setDoc(ref,{...task,seminarId,createdAt:serverTimestamp(),updatedAt:serverTimestamp()})}
 export async function updateCommitteeTaskStatus(id:string,status:CommitteeTask["status"]){await updateDoc(doc(db,"seminarCommitteeTasks",id),{status,updatedAt:serverTimestamp()})}
 
