@@ -13,6 +13,7 @@ import {
 import {
   addCompetitionEvent,
   updateCompetitionEventStatus,
+  updateCompetitionEventRubric,
   addParticipant,
   addSeminarQuestion,
   addSeminarResource,
@@ -20,11 +21,13 @@ import {
   aiMarkSeminarAnswerAttempt,
   markSeminarAnswerAttempt,
   saveJudgeScore,
+  saveParticipantResponse,
   verifySeminarAttendance,
   watchSeminarAttendance,
   watchCompetitionEvents,
   watchJudgeScores,
   watchParticipants,
+  watchParticipantResponses,
   watchSeminarQuestions,
   watchSeminarResponseSubmissions,
   watchSeminarResources,
@@ -35,11 +38,19 @@ import {
   type SeminarAttendance,
   type SeminarQuestion,
   type SeminarQuestionAttempt,
+  type SeminarParticipantResponse,
   type AiSeminarMarkingDraft,
   type SeminarResource,
   type SeminarSession,
 } from "../firebase/seminarCompetition";
 const field = "w-full rounded-xl border px-3 py-3";
+const defaultRubric = [
+  { criterion: "Knowledge and accuracy", maximum: 20 },
+  { criterion: "Case analysis", maximum: 25 },
+  { criterion: "Communication / teach-back", maximum: 15 },
+  { criterion: "Practical safety", maximum: 30 },
+  { criterion: "Teamwork", maximum: 10 },
+];
 export default function SeminarCompetitionManagerPage() {
   const { seminarId = "" } = useParams();
   const { currentUser, userProfile } = useAuth();
@@ -49,7 +60,8 @@ export default function SeminarCompetitionManagerPage() {
     [resources, setResources] = useState<SeminarResource[]>([]),
     [sessions, setSessions] = useState<SeminarSession[]>([]),
     [attendance, setAttendance] = useState<SeminarAttendance[]>([]),
-    [questions, setQuestions] = useState<SeminarQuestion[]>([]);
+    [questions, setQuestions] = useState<SeminarQuestion[]>([]),
+    [participantResponses, setParticipantResponses] = useState<SeminarParticipantResponse[]>([]);
   const [responseAttempts, setResponseAttempts] = useState<
       SeminarQuestionAttempt[]
     >([]),
@@ -68,23 +80,8 @@ export default function SeminarCompetitionManagerPage() {
       category: "Departmental",
     }),
     [selected, setSelected] = useState(""),
-    [criteria, setCriteria] = useState([
-      {
-        criterion: "Knowledge and accuracy",
-        score: 0,
-        maximum: 20,
-        comment: "",
-      },
-      { criterion: "Case analysis", score: 0, maximum: 25, comment: "" },
-      {
-        criterion: "Communication / teach-back",
-        score: 0,
-        maximum: 15,
-        comment: "",
-      },
-      { criterion: "Practical safety", score: 0, maximum: 30, comment: "" },
-      { criterion: "Teamwork", score: 0, maximum: 10, comment: "" },
-    ]),
+    [criteria, setCriteria] = useState(defaultRubric.map((item) => ({ ...item, score: 0, comment: "" }))),
+    [rubricDrafts, setRubricDrafts] = useState<Record<string, string>>({}),
     [upload, setUpload] = useState({
       eventId: "",
       kind: "questions" as SeminarResource["kind"],
@@ -106,6 +103,7 @@ export default function SeminarCompetitionManagerPage() {
       markingGuide: "",
       marks: 1,
     }),
+    [participantResponse, setParticipantResponse] = useState({ participantId: "", questionId: "", response: "" }),
     [message, setMessage] = useState("");
   useEffect(() => {
     const un = [
@@ -117,6 +115,7 @@ export default function SeminarCompetitionManagerPage() {
       watchSeminarAttendance(seminarId, setAttendance),
       watchSeminarQuestions(seminarId, setQuestions),
       watchSeminarResponseSubmissions(seminarId, setResponseAttempts),
+      watchParticipantResponses(seminarId, setParticipantResponses),
     ];
     return () => un.forEach((x) => x());
   }, [seminarId]);
@@ -141,6 +140,11 @@ export default function SeminarCompetitionManagerPage() {
         member.role === "Attendance Officer",
     );
   const current = people.find((x) => x.id === selected);
+  const currentEvent = events.find((event) => event.id === current?.eventId);
+  useEffect(() => {
+    const rubric = currentEvent?.rubric?.length ? currentEvent.rubric : defaultRubric;
+    setCriteria(rubric.map((item) => ({ ...item, score: 0, comment: "" })));
+  }, [currentEvent?.id, currentEvent?.rubric]);
   const total = criteria.reduce((s, x) => s + x.score, 0),
     maximum = criteria.reduce((s, x) => s + x.maximum, 0);
   const leaderboard = useMemo(
@@ -236,6 +240,8 @@ export default function SeminarCompetitionManagerPage() {
                 title: eventTitle,
                 status: "draft",
                 order: events.length + 1,
+                rubric: defaultRubric,
+                rubricMaximum: defaultRubric.reduce((sum, item) => sum + item.maximum, 0),
               });
               setEventTitle("");
             }}
@@ -251,13 +257,21 @@ export default function SeminarCompetitionManagerPage() {
           </form>
           <div className="mt-4 space-y-2">
             {events.map((item) => (
-              <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 p-3" key={item.id}>
-                <div><b>{item.title}</b><p className="text-xs text-slate-500">Audience questions are available only while this event is live.</p></div>
+              <div className="rounded-xl bg-slate-50 p-3" key={item.id}>
+                <div className="flex items-center justify-between gap-3"><div><b>{item.title}</b><p className="text-xs text-slate-500">Questions and the scoring rubric are available to the audience only while this event is live.</p></div>
                 <select className="rounded-lg border p-2" value={item.status} onChange={(event) => void updateCompetitionEventStatus(item.id, event.target.value as CompetitionEvent["status"])}>
                   <option value="draft">Draft</option>
                   <option value="live">Live</option>
                   <option value="closed">Closed</option>
-                </select>
+                </select></div>
+                <textarea className={`${field} mt-3 min-h-28 bg-white`} value={rubricDrafts[item.id] ?? (item.rubric?.length ? item.rubric : defaultRubric).map((criterion) => `${criterion.criterion} | ${criterion.maximum}`).join("\n")} onChange={(event) => setRubricDrafts({ ...rubricDrafts, [item.id]: event.target.value })} aria-label={`${item.title} checklist rubric`} />
+                <Button className="mt-2" variant="outline" onClick={async () => {
+                  const lines = (rubricDrafts[item.id] ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
+                  const rubric = lines.map((line) => { const [criterion, maximum] = line.split("|").map((value) => value.trim()); return { criterion, maximum: Number(maximum) }; });
+                  if (!rubric.length || rubric.some((entry) => !entry.criterion || !Number.isFinite(entry.maximum) || entry.maximum <= 0)) { setMessage("Use one rubric criterion per line in the format: Criterion | Maximum mark."); return; }
+                  await updateCompetitionEventRubric(item.id, rubric);
+                  setMessage("Event checklist saved for judges and audience scorers.");
+                }}>Save checklist / rubric</Button>
               </div>
             ))}
           </div>
@@ -600,6 +614,31 @@ export default function SeminarCompetitionManagerPage() {
             {questions.length} browser-authored question
             {questions.length === 1 ? "" : "s"}
           </p>
+        </Card>
+        <Card>
+          <h2 className="text-xl font-black">Publish participant answers</h2>
+          <p className="mt-1 text-sm text-slate-600">Record the answer given by a participant or team. The audience can then inspect it beside the relevant question for transparency.</p>
+          <form className="mt-4 space-y-3" onSubmit={async (event) => {
+            event.preventDefault();
+            const participant = people.find((item) => item.id === participantResponse.participantId);
+            const selectedQuestion = questions.find((item) => item.id === participantResponse.questionId);
+            if (!participant || !selectedQuestion) return;
+            await saveParticipantResponse(seminarId, { eventId: participant.eventId, participantId: participant.id, participantName: participant.name, questionId: selectedQuestion.id, questionPrompt: selectedQuestion.prompt, response: participantResponse.response.trim() });
+            setParticipantResponse({ ...participantResponse, questionId: "", response: "" });
+            setMessage("Participant answer published to the audience.");
+          }}>
+            <select required className={field} value={participantResponse.participantId} onChange={(event) => setParticipantResponse({ participantId: event.target.value, questionId: "", response: "" })}>
+              <option value="">Select participant or team</option>
+              {people.map((item) => <option key={item.id} value={item.id}>{item.name} · {events.find((event) => event.id === item.eventId)?.title || "Event"}</option>)}
+            </select>
+            <select required className={field} value={participantResponse.questionId} onChange={(event) => setParticipantResponse({ ...participantResponse, questionId: event.target.value })}>
+              <option value="">Select question answered</option>
+              {questions.filter((item) => item.eventId === people.find((person) => person.id === participantResponse.participantId)?.eventId).map((item) => <option key={item.id} value={item.id}>{item.prompt.slice(0, 120)}</option>)}
+            </select>
+            <textarea required className={`${field} min-h-32`} value={participantResponse.response} onChange={(event) => setParticipantResponse({ ...participantResponse, response: event.target.value })} placeholder="Enter the participant's answer exactly as given" />
+            <Button type="submit">Publish participant answer</Button>
+          </form>
+          <div className="mt-4 space-y-2">{participantResponses.map((item) => <div key={item.id} className="rounded-xl bg-slate-50 p-3"><p className="font-bold">{item.participantName}</p><p className="mt-1 text-sm text-slate-600">{item.questionPrompt}</p><p className="mt-2 whitespace-pre-wrap text-sm"><strong>Answer:</strong> {item.response}</p></div>)}</div>
         </Card>
         <Card>
           <h2 className="text-xl font-black">

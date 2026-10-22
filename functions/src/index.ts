@@ -5009,6 +5009,17 @@ export const findSeminarCommitteeCandidate = onCall(
   },
 );
 
+/** Returns a privacy-limited seminar directory for signed-in learners. */
+export const searchPublicSeminars = onCall(
+  {region:"us-central1",timeoutSeconds:30,memory:"256MiB",enforceAppCheck:false},
+  async request=>{
+    if(!request.auth)throw new HttpsError("unauthenticated","Sign in to search seminars.");const search=financeText((request.data as {search?:unknown}|undefined)?.search,160).toLowerCase();
+    const [seminars,events,sessions]=await Promise.all([db.collection("seminars").limit(200).get(),db.collection("seminarEvents").where("status","==","live").get(),db.collection("seminarSessions").where("status","==","open").get()]);
+    const liveCounts=new Map<string,number>(),sessionCounts=new Map<string,number>();for(const item of events.docs){const id=financeText(item.get("seminarId"),180);liveCounts.set(id,(liveCounts.get(id)||0)+1)}for(const item of sessions.docs){const id=financeText(item.get("seminarId"),180);sessionCounts.set(id,(sessionCounts.get(id)||0)+1)}
+    const rows=seminars.docs.map(item=>({id:item.id,title:financeText(item.get("title"),240)||"Untitled seminar",ownerName:financeText(item.get("ownerName"),240)||"Seminar organiser",institutionId:financeText(item.get("institutionId"),180)||null,liveEventCount:liveCounts.get(item.id)||0,openSessionCount:sessionCounts.get(item.id)||0})).filter(item=>(item.liveEventCount>0||item.openSessionCount>0)&&(!search||item.title.toLowerCase().includes(search)||item.ownerName.toLowerCase().includes(search))).sort((a,b)=>(b.liveEventCount-a.liveEventCount)||a.title.localeCompare(b.title)).slice(0,50);return{seminars:rows};
+  },
+);
+
 /** Returns the live participant question set without exposing answers or marking guides. */
 export const getPublicSeminarQuestions = onCall(
   { region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false },

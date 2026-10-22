@@ -17,6 +17,8 @@ export type CompetitionEvent = {
   title: string;
   status: "draft" | "live" | "closed";
   order: number;
+  rubric?: Array<{ criterion: string; maximum: number }>;
+  rubricMaximum?: number;
 };
 export type Participant = {
   id: string;
@@ -48,6 +50,7 @@ export type AudienceScore = {
   voterName: string;
   total: number;
   maximum: number;
+  checklist?: Array<{ criterion: string; score: number; maximum: number }>;
 };
 export type AudienceAttempt = {
   id: string;
@@ -102,6 +105,15 @@ export type SeminarQuestionAttempt = {
   maximum: number;
   pendingSubjective: boolean;
   feedback?: string;
+};
+export type SeminarParticipantResponse = {
+  id: string;
+  eventId: string;
+  participantId: string;
+  participantName: string;
+  questionId: string;
+  questionPrompt: string;
+  response: string;
 };
 export type AiSeminarMarkingDraft = {
   attemptId: string;
@@ -175,6 +187,10 @@ export const watchSeminarResponseSubmissions = (
   seminarId: string,
   set: (x: SeminarQuestionAttempt[]) => void,
 ) => watch("seminarQuestionAttempts", seminarId, set);
+export const watchParticipantResponses = (
+  seminarId: string,
+  set: (x: SeminarParticipantResponse[]) => void,
+) => watch("seminarParticipantResponses", seminarId, set);
 
 export async function addCompetitionEvent(
   seminarId: string,
@@ -184,6 +200,16 @@ export async function addCompetitionEvent(
     ...input,
     seminarId,
     createdAt: serverTimestamp(),
+  });
+}
+export async function updateCompetitionEventRubric(
+  eventId: string,
+  rubric: Array<{ criterion: string; maximum: number }>,
+) {
+  await updateDoc(doc(db, "seminarEvents", eventId), {
+    rubric,
+    rubricMaximum: rubric.reduce((sum, item) => sum + item.maximum, 0),
+    updatedAt: serverTimestamp(),
   });
 }
 export async function updateCompetitionEventStatus(
@@ -304,6 +330,16 @@ export async function addSeminarQuestion(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+}
+export async function saveParticipantResponse(
+  seminarId: string,
+  input: Omit<SeminarParticipantResponse, "id">,
+) {
+  await setDoc(
+    doc(db, "seminarParticipantResponses", `${seminarId}_${input.participantId}_${input.questionId}`),
+    { ...input, seminarId, updatedAt: serverTimestamp() },
+    { merge: true },
+  );
 }
 export async function getPublicSeminarQuestions(
   seminarId: string,

@@ -4,6 +4,7 @@ import { db, functions } from "../config/firebase";
 
 export type SeminarCloudState = { tasks: unknown[]; attendance: unknown[]; scores: unknown[]; budget: unknown[] };
 export type SeminarSummary = { id:string; title:string; ownerUid:string; ownerName:string; institutionId?:string|null; committeeUids:string[] };
+export type PublicSeminarSummary = { id:string;title:string;ownerName:string;institutionId?:string|null;liveEventCount:number;openSessionCount:number };
 export type CommitteeMember = { uid:string; fullName:string; email:string; role:string; responsibilities:string; active:boolean; institutionId?:string|null };
 export type CommitteeTask = { id:string; title:string; assigneeUid:string; assigneeName:string; deadline:string; status:"not-started"|"in-progress"|"done"|"blocked"; institutionId?:string|null };
 
@@ -23,6 +24,7 @@ export async function createSeminar(input:{title:string;userId:string;userName:s
   await setDoc(reference,{title:input.title.trim(),ownerUid:input.userId,ownerName:input.userName,institutionId:input.institutionId||null,committeeUids:[input.userId],tasks:[],attendance:[],scores:[],budget:[],createdAt:serverTimestamp(),updatedAt:serverTimestamp()});
   return reference.id;
 }
+export async function searchPublicSeminars(search:string){const call=httpsCallable<{search:string},{seminars:PublicSeminarSummary[]}>(functions,"searchPublicSeminars");return(await call({search})).data.seminars}
 
 export function watchSeminar(seminarId:string,onData:(data:(SeminarCloudState&SeminarSummary)|null)=>void,onError:(error:Error)=>void):Unsubscribe {
   return onSnapshot(seminarDoc(seminarId),snapshot=>{if(!snapshot.exists())return onData(null);const value=snapshot.data();onData({id:snapshot.id,title:String(value.title||"Untitled seminar"),ownerUid:String(value.ownerUid||""),ownerName:String(value.ownerName||""),institutionId:value.institutionId?String(value.institutionId):null,committeeUids:Array.isArray(value.committeeUids)?value.committeeUids:[],tasks:Array.isArray(value.tasks)?value.tasks:[],attendance:Array.isArray(value.attendance)?value.attendance:[],scores:Array.isArray(value.scores)?value.scores:[],budget:Array.isArray(value.budget)?value.budget:[]})},onError);

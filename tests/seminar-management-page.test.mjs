@@ -158,11 +158,37 @@ test("seminar authentication returns learners to the live event and questions fo
   assert.match(register, /sessionStorage\.getItem\("redirectAfterLogin"\)/);
   assert.match(live, /seminarRegistrationPath/);
   assert.match(live, /setInterval\(refreshQuestions, 5000\)/);
-  assert.match(manager, /Audience questions are available only while this event is live/);
+  assert.match(manager, /Questions and the scoring rubric are available to the audience only while this event is live/);
   assert.doesNotMatch(manager, /Publish to audience immediately/);
   assert.match(service, /updateCompetitionEventStatus/);
   assert.match(functions, /seminarEvent\.get\("status"\)!=="live"/);
   assert.match(functions, /This event's questions are not currently open/);
   assert.match(functions, /participantQuestions/);
   assert.doesNotMatch(functions, /item\.get\("published"\)===true&&financeText\(item\.get\("eventId"\),180\)===eventId/);
+});
+
+test("students can discover seminars and audiences use transparent practical scoring", async () => {
+  const [hub, studentLayout, manager, live, service, functions, rules, router] = await Promise.all([
+    readFile("src/pages/SeminarHubPage.tsx", "utf8"),
+    readFile("src/components/layout/StudentLayout.tsx", "utf8"),
+    readFile("src/pages/SeminarCompetitionManagerPage.tsx", "utf8"),
+    readFile("src/pages/SeminarLivePage.tsx", "utf8"),
+    readFile("src/firebase/seminarCompetition.ts", "utf8"),
+    readFile("functions/src/index.ts", "utf8"),
+    readFile("firestore.rules", "utf8"),
+    readFile("src/routes/AppRouter.tsx", "utf8"),
+  ]);
+  assert.match(studentLayout, /Seminars/);
+  assert.match(studentLayout, /path:\s*"\/seminar"/);
+  assert.match(router, /allowedRoles=\{\["student", \.\.\.ADMIN_OPERATION_ROLES\]\}/);
+  assert.match(hub, /Find and join a seminar/);
+  assert.match(hub, /searchPublicSeminars/);
+  assert.match(hub, /Join seminar/);
+  assert.match(functions, /export const searchPublicSeminars/);
+  assert.match(manager, /Save checklist \/ rubric/);
+  assert.match(manager, /Publish participant answer/);
+  assert.match(live, /Audience scores use the same event checklist as the judges/);
+  assert.match(live, /Participant answers/);
+  assert.match(service, /seminarParticipantResponses/);
+  assert.match(rules, /match \/seminarParticipantResponses\/\{responseId\}/);
 });

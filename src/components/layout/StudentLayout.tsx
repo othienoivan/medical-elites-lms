@@ -3,7 +3,7 @@ import {
   Bell, BookOpen, CalendarCheck, CalendarDays, ChevronRight, ClipboardCheck,
   Clock3, GraduationCap, Home, LogOut, Menu, MessageCircle, ReceiptText, ShoppingBag, Library, Heart,
   Sparkles, Stethoscope, User, HeartHandshake, X,
-  Video,
+  Video, Trophy,
 } from "lucide-react";
 import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 
@@ -21,6 +21,7 @@ const groups: Group[] = [
     { name: "Assessments", path: "/assessments", icon: ClipboardCheck },
     { name: "Examinations", path: "/examinations", icon: GraduationCap },
     { name: "Live Classes", path: "/live-classes", icon: Video },
+    { name: "Seminars", path: "/seminar", icon: Trophy },
     { name: "Assessment History", path: "/assessment-history", icon: Clock3 },
   ]},
   { title: "Marketplace", items: [
@@ -50,6 +51,7 @@ const labels: Record<string, string> = {
   dashboard: "Dashboard", "my-courses": "My Courses", "course-units": "Course Units", assessments: "Assessments", examinations: "Examinations",
   "assessment-history": "Assessment History", timetable: "Timetable", attendance: "Attendance",
   "live-classes": "Live Classes",
+  seminar: "Seminars",
   "clinical-logbook": "Clinical Logbook", finance: "Finance", messages: "Messages",
   notifications: "Notifications", "ai-assistant": "Medi AI", lesson: "Lesson", marketplace: "Marketplace", purchases: "My Purchases", library: "My Library", wishlist: "My Wishlist",
 };
@@ -112,7 +114,7 @@ export default function StudentLayout({ children }: Props) {
           </div>
         </header>
         <div className="pb-20 lg:pb-0">{children}</div>
-        <nav aria-label="Student mobile navigation" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t bg-white px-2 py-2 shadow-2xl lg:hidden">{[{name:"Home",path:"/dashboard",icon:Home},{name:"Learn",path:"/student/course-units",icon:BookOpen},{name:"Market",path:"/student/marketplace",icon:ShoppingBag},{name:"Library",path:"/student/library",icon:Library}].map(item=>{const Icon=item.icon;return <NavLink key={item.path} to={item.path} className={({isActive})=>`flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-xs font-bold ${isActive?"bg-blue-50 text-blue-700":"text-slate-600"}`}><Icon size={19}/><span>{item.name}</span></NavLink>})}</nav>
+        <nav aria-label="Student mobile navigation" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-white px-2 py-2 shadow-2xl lg:hidden">{[{name:"Home",path:"/dashboard",icon:Home},{name:"Learn",path:"/student/course-units",icon:BookOpen},{name:"Seminars",path:"/seminar",icon:Trophy},{name:"Market",path:"/student/marketplace",icon:ShoppingBag},{name:"Library",path:"/student/library",icon:Library}].map(item=>{const Icon=item.icon;return <NavLink key={item.path} to={item.path} className={({isActive})=>`flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-xs font-bold ${isActive?"bg-blue-50 text-blue-700":"text-slate-600"}`}><Icon size={19}/><span>{item.name}</span></NavLink>})}</nav>
       </main>
     </div>
 </div>;

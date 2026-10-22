@@ -14,6 +14,7 @@ import {
   watchCompetitionEvents,
   watchJudgeScores,
   watchParticipants,
+  watchParticipantResponses,
   watchSeminarResources,
   watchSeminarQuestionAttempts,
   watchSeminarSessions,
@@ -25,6 +26,7 @@ import {
   type SeminarResource,
   type SeminarQuestion,
   type SeminarQuestionAttempt,
+  type SeminarParticipantResponse,
   type SeminarSession,
 } from "../firebase/seminarCompetition";
 export default function SeminarLivePage() {
@@ -43,12 +45,13 @@ export default function SeminarLivePage() {
     [questionAttempts, setQuestionAttempts] = useState<
       SeminarQuestionAttempt[]
     >([]),
+    [participantResponses, setParticipantResponses] = useState<SeminarParticipantResponse[]>([]),
     [questions, setQuestions] = useState<SeminarQuestion[]>([]),
     [answers, setAnswers] = useState<Record<string, string>>({}),
     [selectedEvent, setSelectedEvent] = useState(""),
     [selectedSession, setSelectedSession] = useState(""),
     [participationMessage, setParticipationMessage] = useState(""),
-    [vote, setVote] = useState({ participantId: "", total: 0 }),
+    [vote, setVote] = useState({ participantId: "", checklist: [] as Array<{ criterion: string; score: number; maximum: number }> }),
     [challenge, setChallenge] = useState({
       eventId: "",
       score: 0,
@@ -64,6 +67,7 @@ export default function SeminarLivePage() {
       watchSeminarResources(seminarId, setResources),
       watchSeminarSessions(seminarId, setSessions),
       watchSeminarQuestionAttempts(seminarId, setQuestionAttempts),
+      watchParticipantResponses(seminarId, setParticipantResponses),
     ];
     return () => u.forEach((x) => x());
   }, [seminarId]);
@@ -127,6 +131,10 @@ export default function SeminarLivePage() {
       currentUser?.email ||
       "Audience member",
   );
+  const voteParticipant = people.find((item) => item.id === vote.participantId);
+  const voteEvent = events.find((item) => item.id === voteParticipant?.eventId);
+  const voteTotal = vote.checklist.reduce((sum, item) => sum + item.score, 0);
+  const voteMaximum = vote.checklist.reduce((sum, item) => sum + item.maximum, 0);
   return (
     <PublicPageShell>
       <section className="bg-gradient-to-br from-slate-950 to-blue-800 px-5 py-14 text-white">
@@ -357,6 +365,14 @@ export default function SeminarLivePage() {
           </div>
         </section>
         <section>
+          <h2 className="text-2xl font-black">Participant answers</h2>
+          <p className="mt-1 text-sm text-slate-600">Published responses are shown against the exact question for transparent audience review. Correct answers and marking guides remain restricted to the committee.</p>
+          <div className="mt-4 grid gap-4 md:grid-cols-2">
+            {participantResponses.map((item) => <article key={item.id} className="rounded-2xl border bg-white p-5"><p className="text-sm font-black uppercase text-blue-700">{item.participantName}</p><h3 className="mt-2 font-bold">{item.questionPrompt}</h3><p className="mt-3 whitespace-pre-wrap rounded-xl bg-slate-50 p-3"><strong>Participant answer:</strong> {item.response}</p></article>)}
+            {participantResponses.length === 0 && <p className="rounded-2xl border bg-white p-5 text-slate-500 md:col-span-2">No participant answers have been published yet.</p>}
+          </div>
+        </section>
+        <section>
           <h2 className="text-2xl font-black">Official leaderboard</h2>
           <div className="mt-4 space-y-4">
             {board.map((x, i) => (
@@ -414,22 +430,21 @@ export default function SeminarLivePage() {
         <section className="grid gap-6 lg:grid-cols-2">
           <div className="rounded-2xl border bg-white p-6">
             <h2 className="text-xl font-black">Audience scoring</h2>
+            <p className="mt-1 text-sm text-slate-600">Audience scores use the same event checklist as the judges but remain separate from official marks.</p>
             {!currentUser ? (
-              <p className="mt-3">
+              <div className="mt-3"><p>
                 Please{" "}
                 <Link className="font-bold text-blue-700" to={seminarLoginPath}>
                   sign in
                 </Link>{" "}
                 to score. One score per participant is retained.
-              </p>
+              </p><div className="mt-4 space-y-3">{events.filter((item) => item.status === "live").map((item) => <details key={item.id} className="rounded-xl bg-slate-50 p-3"><summary className="cursor-pointer font-bold">View {item.title} checklist</summary><div className="mt-2 space-y-1">{(item.rubric || []).map((criterion) => <p key={criterion.criterion} className="text-sm">{criterion.criterion} — {criterion.maximum} marks</p>)}</div></details>)}</div></div>
             ) : (
               <div className="mt-4 space-y-3">
                 <select
                   className="w-full rounded-xl border p-3"
                   value={vote.participantId}
-                  onChange={(e) =>
-                    setVote({ ...vote, participantId: e.target.value })
-                  }
+                  onChange={(e) => { const participant = people.find((item) => item.id === e.target.value); const event = events.find((item) => item.id === participant?.eventId); setVote({ participantId: e.target.value, checklist: (event?.rubric || []).map((criterion) => ({ ...criterion, score: 0 })) }); }}
                 >
                   <option value="">Select participant</option>
                   {people.map((p) => (
@@ -438,20 +453,11 @@ export default function SeminarLivePage() {
                     </option>
                   ))}
                 </select>
-                <input
-                  className="w-full rounded-xl border p-3"
-                  type="number"
-                  min="0"
-                  max="100"
-                  value={vote.total}
-                  onChange={(e) =>
-                    setVote({
-                      ...vote,
-                      total: Math.min(100, Number(e.target.value)),
-                    })
-                  }
-                />
+                {vote.checklist.map((criterion, index) => <label key={criterion.criterion} className="block rounded-xl bg-slate-50 p-3"><span className="flex justify-between text-sm font-bold"><span>{criterion.criterion}</span><span>/{criterion.maximum}</span></span><input className="mt-2 w-full rounded-lg border bg-white p-2" type="number" min="0" max={criterion.maximum} value={criterion.score} onChange={(event) => setVote({ ...vote, checklist: vote.checklist.map((item, itemIndex) => itemIndex === index ? { ...item, score: Math.max(0, Math.min(item.maximum, Number(event.target.value))) } : item) })}/></label>)}
+                {vote.participantId && vote.checklist.length === 0 && <p className="rounded-xl bg-amber-50 p-3 text-sm text-amber-800">This event has no structured checklist yet. Ask the organiser to save one before audience scoring.</p>}
+                {vote.checklist.length > 0 && <p className="text-lg font-black">Audience total: {voteTotal}/{voteMaximum}</p>}
                 <Button
+                  disabled={!voteParticipant || voteMaximum <= 0}
                   onClick={async () => {
                     const p = people.find((x) => x.id === vote.participantId);
                     if (p && currentUser)
@@ -460,13 +466,15 @@ export default function SeminarLivePage() {
                         eventId: p.eventId,
                         userId: currentUser.uid,
                         voterName: name,
-                        total: vote.total,
-                        maximum: 100,
+                        total: voteTotal,
+                        maximum: voteMaximum,
+                        checklist: vote.checklist,
                       });
                   }}
                 >
                   Submit audience score
                 </Button>
+                {voteEvent && <p className="text-xs text-slate-500">Scoring rubric: {voteEvent.title}</p>}
               </div>
             )}
           </div>

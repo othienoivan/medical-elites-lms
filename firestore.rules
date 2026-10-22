@@ -1431,14 +1431,18 @@ service cloud.firestore {
       allow create: if signedIn()
         && seminarExists(request.resource.data.seminarId)
         && request.resource.data.userId == request.auth.uid
-        && request.resource.data.maximum == 100
+        && request.resource.data.maximum > 0
+        && exists(/databases/$(database)/documents/seminarEvents/$(request.resource.data.eventId))
+        && request.resource.data.maximum == get(/databases/$(database)/documents/seminarEvents/$(request.resource.data.eventId)).data.rubricMaximum
         && request.resource.data.total >= 0
         && request.resource.data.total <= 100;
       allow update: if signedIn()
         && request.resource.data.seminarId == resource.data.seminarId
         && request.resource.data.userId == request.auth.uid
         && resource.data.userId == request.auth.uid
-        && request.resource.data.maximum == 100
+        && request.resource.data.maximum > 0
+        && exists(/databases/$(database)/documents/seminarEvents/$(request.resource.data.eventId))
+        && request.resource.data.maximum == get(/databases/$(database)/documents/seminarEvents/$(request.resource.data.eventId)).data.rubricMaximum
         && request.resource.data.total >= 0
         && request.resource.data.total <= 100;
       allow delete: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
@@ -1493,6 +1497,16 @@ service cloud.firestore {
       allow update: if canManageSeminar(resource.data.seminarId)
         && request.resource.data.seminarId == resource.data.seminarId;
       allow delete: if ownsSeminar(resource.data.seminarId) || isAdmin();
+    }
+
+    match /seminarParticipantResponses/{responseId} {
+      allow read: if true;
+      allow create: if canManageSeminar(request.resource.data.seminarId);
+      allow update: if canManageSeminar(resource.data.seminarId)
+        && request.resource.data.seminarId == resource.data.seminarId
+        && request.resource.data.participantId == resource.data.participantId
+        && request.resource.data.questionId == resource.data.questionId;
+      allow delete: if canManageSeminar(resource.data.seminarId);
     }
 
     match /seminarQuestionAttempts/{attemptId} {

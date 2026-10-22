@@ -574,7 +574,7 @@ export default function AppRouter() {
         <Route path="/tutor/osce" element={<ProtectedRoute allowedRoles={TUTOR_ROLES}><OsceManagerPage /></ProtectedRoute>} />
         <Route path="/tutor/quality-assurance" element={<ProtectedRoute allowedRoles={TUTOR_ROLES}><QualityAssurancePage /></ProtectedRoute>} />
         <Route path="/tutor/institutional-analytics" element={<ProtectedRoute allowedRoles={TUTOR_ROLES}><InstitutionalAnalyticsPage /></ProtectedRoute>} />
-        <Route path="/seminar" element={<ProtectedRoute allowedRoles={ADMIN_OPERATION_ROLES}><SeminarHubPage /></ProtectedRoute>} />
+        <Route path="/seminar" element={<ProtectedRoute allowedRoles={["student", ...ADMIN_OPERATION_ROLES]}><SeminarHubPage /></ProtectedRoute>} />
         <Route path="/seminar/:seminarId" element={<ProtectedRoute allowedRoles={ADMIN_OPERATION_ROLES}><SeminarManagementPage /></ProtectedRoute>} />
         <Route path="/seminar/:seminarId/competition" element={<ProtectedRoute allowedRoles={ADMIN_OPERATION_ROLES}><SeminarCompetitionManagerPage /></ProtectedRoute>} />
         <Route path="/seminar/:seminarId/live" element={<SeminarLivePage />} />
