@@ -1,8 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.updateTenantProfile = exports.createTenant = exports.bootstrapTenantWorkspace = exports.completeModuleLearning = exports.aiMarkEssayAttempt = exports.completeLessonLearning = exports.getLessonModuleProgress = exports.submitQuizAttempt = exports.getStudentPostQuizDestination = exports.requestStudentQuizReattempt = exports.grantStudentLearningProgressionOverride = exports.permanentlyDeleteQuizTrusted = exports.permanentlyDeleteQuestionTrusted = exports.createAiExaminationQuestionsTrusted = exports.grantStudentQuizReattempt = exports.getStudentQuizAttemptUsage = exports.getTutorMarketplaceAnalytics = exports.reconcileTutorMarketplaceRevenue = exports.getStudentAssessmentAttemptReview = exports.getTutorAssessmentAttempt = exports.saveTutorAssessmentMarking = exports.getTutorAssessmentAttempts = exports.getTutorQuizAnalytics = exports.getLessonResourceAccessUrl = exports.reviewMarketplaceSellerVerification = exports.upsertMarketplaceCoupon = exports.validateMarketplaceCoupon = exports.upsertMarketplacePromotion = exports.moderateMarketplaceReview = exports.voteMarketplaceReview = exports.submitMarketplaceReview = exports.cancelTutorSubscriptionAtPeriodEnd = exports.refreshTutorSubscriptionLifecycle = exports.requestCommerceRefund = exports.reconcileCommercePayment = exports.flutterwaveCommerceWebhook = exports.createMarketplaceCartCheckout = exports.createCommerceCheckout = exports.upsertFinanceCommissionRule = exports.completeFinanceWithdrawal = exports.reviewFinanceWithdrawal = exports.requestFinanceWithdrawal = exports.distributeFinanceRevenue = exports.createFinanceWallet = exports.flutterwaveWebhook = exports.createDonationCheckout = exports.medicalElitesAi = exports.removeTutorFromInstitution = exports.setInstitutionTutorAccess = exports.getInstitutionTutorMemberships = void 0;
-exports.decideMarketplaceProductApproval = exports.reviewMarketplaceCourseUnitForApproval = exports.cancelStorageUploadReservation = exports.reserveStorageUpload = exports.onStorageObjectDeleted = exports.onStorageObjectFinalized = exports.getStudentAssessmentPackage = exports.getPublishedModuleLessonsV2 = exports.getTutorRegistrationLinkStudents = exports.claimRegistrationLinkTrusted = exports.releaseTutorSharedContentAttempt = exports.markTutorSharedContentAttempt = exports.aiMarkTutorSharedContentAttempt = exports.getTutorContentCampaigns = exports.getTutorSharedContentResult = exports.submitTutorSharedContentAttempt = exports.captureTutorLeadAndOpenContent = exports.getTutorContentShareLink = exports.createTutorContentShareLink = exports.markSeminarAudienceAttempt = exports.aiMarkSeminarAudienceAttempt = exports.submitSeminarAudienceAnswers = exports.getPublicSeminarQuestions = exports.searchPublicSeminars = exports.revokeSeminarCommitteeMember = exports.authoriseSeminarCommitteeMember = exports.findSeminarCommitteeCandidate = exports.getPublicRegistrationLinkTrusted = exports.listSubscriptionPlansTrusted = exports.getPlatformOverviewSnapshot = exports.notifyStudentsWhenAssignmentPublished = exports.notifyExaminationSubmissionWorkflow = exports.notifyStudentsWhenExaminationPublished = exports.notifyStudentsWhenAssessmentPublished = exports.notifyStudentsWhenLessonPublished = exports.getPublicCourseCatalogueSnapshotV2 = exports.getPublishedCourseModulesV2 = exports.getTutorEnrollmentCourseUnits = exports.resolveTenantWorkspaceTrusted = exports.updateOwnStudentProfile = exports.updateOwnTutorProfile = exports.synchronizeStudentIdentity = exports.getStudentLearningOverview = exports.getPublicCourseCatalogueSnapshot = exports.refreshMarketplaceLearningAccess = exports.updateTenantSubscriptionStatus = exports.assignTenantSubscription = exports.saveSubscriptionPlan = exports.assignTenantOwner = exports.updateTenantStatus = void 0;
-exports.getLiveClassRoster = exports.updateLiveClassPresence = exports.updateOpenLiveClassPresence = exports.joinOpenLiveClass = exports.getOpenLiveClass = exports.joinLiveClass = exports.manageLiveClass = exports.getLiveClassSession = exports.listLiveClasses = exports.saveLiveClass = void 0;
+exports.cancelStorageUploadReservation = exports.reserveStorageUpload = exports.onStorageObjectDeleted = exports.onStorageObjectFinalized = exports.getStudentAssessmentPackage = exports.getPublishedModuleLessonsV2 = exports.getTutorRegistrationLinkStudents = exports.claimRegistrationLinkTrusted = exports.releaseTutorSharedContentAttempt = exports.markTutorSharedContentAttempt = exports.aiMarkTutorSharedContentAttempt = exports.getTutorContentCampaigns = exports.getTutorSharedContentResult = exports.submitTutorSharedContentAttempt = exports.captureTutorLeadAndOpenContent = exports.getTutorContentShareLink = exports.createTutorContentShareLink = exports.markSeminarAudienceAttempt = exports.aiMarkSeminarAudienceAttempt = exports.submitSeminarAudienceAnswers = exports.submitSeminarParticipantAnswers = exports.verifySeminarAttendance = exports.getPublicSeminarQuestions = exports.searchPublicSeminars = exports.revokeSeminarCommitteeMember = exports.authoriseSeminarCommitteeMember = exports.findSeminarCommitteeCandidate = exports.getPublicRegistrationLinkTrusted = exports.listSubscriptionPlansTrusted = exports.getPlatformOverviewSnapshot = exports.notifyStudentsWhenAssignmentPublished = exports.notifyExaminationSubmissionWorkflow = exports.notifyStudentsWhenExaminationPublished = exports.notifyStudentsWhenAssessmentPublished = exports.notifyStudentsWhenLessonPublished = exports.getPublicCourseCatalogueSnapshotV2 = exports.getPublishedCourseModulesV2 = exports.getTutorEnrollmentCourseUnits = exports.resolveTenantWorkspaceTrusted = exports.updateOwnStudentProfile = exports.updateOwnTutorProfile = exports.synchronizeStudentIdentity = exports.getStudentLearningOverview = exports.getPublicCourseCatalogueSnapshot = exports.refreshMarketplaceLearningAccess = exports.updateTenantSubscriptionStatus = exports.assignTenantSubscription = exports.saveSubscriptionPlan = exports.assignTenantOwner = exports.updateTenantStatus = void 0;
+exports.getLiveClassRoster = exports.updateLiveClassPresence = exports.updateOpenLiveClassPresence = exports.joinOpenLiveClass = exports.getOpenLiveClass = exports.joinLiveClass = exports.manageLiveClass = exports.getLiveClassSession = exports.listLiveClasses = exports.saveLiveClass = exports.decideMarketplaceProductApproval = exports.reviewMarketplaceCourseUnitForApproval = void 0;
 const app_1 = require("firebase-admin/app");
 const auth_1 = require("firebase-admin/auth");
 const storage_1 = require("firebase-admin/storage");
@@ -4972,6 +4972,78 @@ exports.getPublicSeminarQuestions = (0, https_1.onCall)({ region: "us-central1",
     const participantQuestions = snapshot.docs.filter(item => financeText(item.get("eventId"), 180) === eventId);
     return { questions: participantQuestions.map(item => ({ id: item.id, eventId: financeText(item.get("eventId"), 180), type: financeText(item.get("type"), 40), prompt: financeText(item.get("prompt"), 12000), options: Array.isArray(item.get("options")) ? item.get("options").map((value) => financeText(value, 1000)) : [], marks: Math.max(0, Number(item.get("marks") ?? 0) || 0) })) };
 });
+/** Lets the seminar owner or authorised attendance officer confirm attendance and notifies the learner. */
+exports.verifySeminarAttendance = (0, https_1.onCall)({ region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false }, async (request) => {
+    if (!request.auth)
+        throw new https_1.HttpsError("unauthenticated", "Please sign in.");
+    const input = (request.data ?? {});
+    const attendanceId = financeText(input.attendanceId, 400);
+    const status = financeText(input.status, 20);
+    if (!attendanceId || !["confirmed", "rejected"].includes(status))
+        throw new https_1.HttpsError("invalid-argument", "Choose a valid attendance record and decision.");
+    const attendance = await db.collection("seminarAttendance").doc(attendanceId).get();
+    if (!attendance.exists)
+        throw new https_1.HttpsError("not-found", "Attendance record not found.");
+    const seminarId = financeText(attendance.get("seminarId"), 180);
+    const [profile, seminar, membership] = await Promise.all([
+        assertTutorProfile(request.auth.uid),
+        db.collection("seminars").doc(seminarId).get(),
+        db.collection("seminarCommittee").doc(`${seminarId}_${request.auth.uid}`).get(),
+    ]);
+    const isAdmin = String(profile.get("role") ?? "") === "admin";
+    const isOwner = seminar.exists && seminar.get("ownerUid") === request.auth.uid;
+    const isAttendanceOfficer = membership.exists && membership.get("active") === true && membership.get("role") === "Registration and Attendance Coordinator";
+    if (!isAdmin && !isOwner && !isAttendanceOfficer)
+        throw new https_1.HttpsError("permission-denied", "Attendance confirmation requires the Registration and Attendance Coordinator.");
+    const userId = financeText(attendance.get("userId"), 180);
+    const batch = db.batch();
+    batch.update(attendance.ref, { status, verifiedByUid: request.auth.uid, verifiedAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() });
+    if (userId) {
+        const notification = db.collection("notifications").doc(`seminar_attendance_${attendanceId}_${status}`);
+        batch.set(notification, { userUid: userId, createdByUid: request.auth.uid, title: status === "confirmed" ? "Seminar attendance confirmed" : "Seminar attendance requires attention", body: status === "confirmed" ? `Your attendance for ${financeText(attendance.get("sessionTitle"), 240) || "the seminar session"} has been confirmed.` : `Your attendance for ${financeText(attendance.get("sessionTitle"), 240) || "the seminar session"} was not confirmed. Please contact the attendance officer.`, type: "academic", priority: "normal", link: `/seminar/${seminarId}/participants`, isRead: false, isArchived: false, createdAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
+    }
+    await batch.commit();
+    return { ok: true };
+});
+/** Captures participant-typed answers and immediately publishes transparent response records. */
+exports.submitSeminarParticipantAnswers = (0, https_1.onCall)({ region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false }, async (request) => {
+    if (!request.auth)
+        throw new https_1.HttpsError("unauthenticated", "Sign in as a participant.");
+    const input = (request.data ?? {});
+    const seminarId = financeText(input.seminarId, 180);
+    const eventId = financeText(input.eventId, 180);
+    const answers = input.answers && typeof input.answers === "object" ? input.answers : {};
+    if (!seminarId || !eventId)
+        throw new https_1.HttpsError("invalid-argument", "Choose a live seminar event.");
+    const [event, profile, attendanceSnapshot, questionSnapshot] = await Promise.all([
+        db.collection("seminarEvents").doc(eventId).get(),
+        db.collection("users").doc(request.auth.uid).get(),
+        db.collection("seminarAttendance").where("userId", "==", request.auth.uid).get(),
+        db.collection("seminarQuestions").where("seminarId", "==", seminarId).get(),
+    ]);
+    if (!event.exists || financeText(event.get("seminarId"), 180) !== seminarId || event.get("status") !== "live")
+        throw new https_1.HttpsError("failed-precondition", "Participant questions are not currently open.");
+    const confirmed = attendanceSnapshot.docs.some((item) => financeText(item.get("seminarId"), 180) === seminarId && item.get("status") === "confirmed");
+    if (!confirmed)
+        throw new https_1.HttpsError("permission-denied", "Your attendance must be confirmed before you can submit participant answers.");
+    const questions = questionSnapshot.docs.filter((item) => financeText(item.get("eventId"), 180) === eventId);
+    if (!questions.length)
+        throw new https_1.HttpsError("failed-precondition", "No questions are available for this event.");
+    const participantName = financeText(profile.get("fullName") ?? request.auth.token.email, 240) || "Participant";
+    const department = financeText(profile.get("department") ?? profile.get("departmentName") ?? profile.get("programmeTitle"), 240) || "Department not recorded";
+    const programme = financeText(profile.get("programmeTitle"), 240);
+    const className = financeText(profile.get("className") ?? profile.get("yearOfStudy") ?? profile.get("academicYear"), 160);
+    const cleanAnswers = {};
+    const batch = db.batch();
+    for (const question of questions) {
+        const response = financeText(answers[question.id], 12000);
+        cleanAnswers[question.id] = response;
+        batch.set(db.collection("seminarParticipantResponses").doc(`${seminarId}_${request.auth.uid}_${question.id}`), { seminarId, eventId, participantId: request.auth.uid, participantName, department, programme, className, questionId: question.id, questionPrompt: financeText(question.get("prompt"), 12000), response, submittedByUid: request.auth.uid, updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
+    }
+    batch.set(db.collection("seminarParticipantSubmissions").doc(`${seminarId}_${eventId}_${request.auth.uid}`), { seminarId, eventId, userId: request.auth.uid, participantName, department, programme, className, answers: cleanAnswers, submittedAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
+    await batch.commit();
+    return { responseCount: questions.length };
+});
 /** Stores a trusted audience attempt and automatically marks only objective items. */
 exports.submitSeminarAudienceAnswers = (0, https_1.onCall)({ region: "us-central1", timeoutSeconds: 60, memory: "256MiB", enforceAppCheck: false }, async (request) => {
     if (!request.auth)
@@ -5010,11 +5082,12 @@ exports.submitSeminarAudienceAnswers = (0, https_1.onCall)({ region: "us-central
     }
     const profile = await db.collection("users").doc(request.auth.uid).get();
     const participantName = financeText(profile.get("fullName") ?? request.auth.token.email, 240) || "Audience participant";
+    const department = financeText(profile.get("department") ?? profile.get("departmentName") ?? profile.get("programmeTitle"), 240) || "Department not recorded";
     const attemptId = `${seminarId}_${eventId}_${request.auth.uid}`;
     const reference = db.collection("seminarQuestionAttempts").doc(attemptId);
     const leaderboardRef = db.collection("seminarAudienceLeaderboard").doc(attemptId);
-    const payload = { seminarId, eventId, userId: request.auth.uid, participantName, answers: cleanAnswers, score, maximum, pendingSubjective, status: pendingSubjective ? "awaiting-review" : "marked", submittedAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() };
-    await Promise.all([reference.set(payload, { merge: true }), leaderboardRef.set({ seminarId, eventId, userId: request.auth.uid, participantName, score, maximum, pendingSubjective, updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true })]);
+    const payload = { seminarId, eventId, userId: request.auth.uid, participantName, department, answers: cleanAnswers, score, maximum, pendingSubjective, status: pendingSubjective ? "awaiting-review" : "marked", submittedAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() };
+    await Promise.all([reference.set(payload, { merge: true }), leaderboardRef.set({ seminarId, eventId, userId: request.auth.uid, participantName, department, score, maximum, pendingSubjective, updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true })]);
     return { attempt: { id: reference.id, ...payload, submittedAt: null, updatedAt: null } };
 });
 /** Creates a reviewable AI draft for a seminar audience attempt; it never publishes an official score. */
@@ -5092,7 +5165,7 @@ exports.markSeminarAudienceAttempt = (0, https_1.onCall)({ region: "us-central1"
         throw new https_1.HttpsError("invalid-argument", "Enter a valid score and total.");
     const feedback = financeText(input.feedback, 12000);
     const update = { score, maximum, feedback, pendingSubjective: false, status: "marked", markedByUid: request.auth.uid, markedAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() };
-    await Promise.all([attempt.ref.set(update, { merge: true }), db.collection("seminarAudienceLeaderboard").doc(attemptId).set({ seminarId, eventId: financeText(attempt.get("eventId"), 180), userId: financeText(attempt.get("userId"), 180), participantName: financeText(attempt.get("participantName"), 240), ...update }, { merge: true })]);
+    await Promise.all([attempt.ref.set(update, { merge: true }), db.collection("seminarAudienceLeaderboard").doc(attemptId).set({ seminarId, eventId: financeText(attempt.get("eventId"), 180), userId: financeText(attempt.get("userId"), 180), participantName: financeText(attempt.get("participantName"), 240), department: financeText(attempt.get("department"), 240), ...update }, { merge: true })]);
     return { attemptId, score, maximum };
 });
 /** Creates a public campaign link for one published lesson, quiz/assessment or examination. */

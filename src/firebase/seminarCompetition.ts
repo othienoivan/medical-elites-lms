@@ -1,6 +1,7 @@
 import {
   addDoc,
   collection,
+  deleteDoc,
   doc,
   onSnapshot,
   query,
@@ -17,6 +18,7 @@ export type CompetitionEvent = {
   title: string;
   status: "draft" | "live" | "closed";
   order: number;
+  requiredJudges?: 1 | 2;
   rubric?: Array<{ criterion: string; maximum: number }>;
   rubricMaximum?: number;
 };
@@ -82,6 +84,9 @@ export type SeminarAttendance = {
   userId: string;
   attendeeName: string;
   attendeeEmail: string;
+  phoneNumber: string;
+  programme: string;
+  className: string;
   status: "pending" | "confirmed" | "rejected";
 };
 export type SeminarQuestion = {
@@ -100,6 +105,7 @@ export type SeminarQuestionAttempt = {
   eventId: string;
   userId: string;
   participantName: string;
+  department?: string;
   answers?: Record<string, string>;
   score: number;
   maximum: number;
@@ -111,6 +117,7 @@ export type SeminarParticipantResponse = {
   eventId: string;
   participantId: string;
   participantName: string;
+  department?: string;
   questionId: string;
   questionPrompt: string;
   response: string;
@@ -221,6 +228,9 @@ export async function updateCompetitionEventStatus(
     updatedAt: serverTimestamp(),
   });
 }
+export async function updateCompetitionEventJudgeCount(eventId: string, requiredJudges: 1 | 2) {
+  await updateDoc(doc(db, "seminarEvents", eventId), { requiredJudges, updatedAt: serverTimestamp() });
+}
 export async function addParticipant(
   seminarId: string,
   input: Omit<Participant, "id">,
@@ -314,11 +324,11 @@ export async function verifySeminarAttendance(
   id: string,
   status: "confirmed" | "rejected",
 ) {
-  await updateDoc(doc(db, "seminarAttendance", id), {
-    status,
-    verifiedAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
-  });
+  const call = httpsCallable<{ attendanceId: string; status: "confirmed" | "rejected" }, { ok: true }>(functions, "verifySeminarAttendance");
+  await call({ attendanceId: id, status });
+}
+export function watchOwnSeminarAttendance(seminarId: string, sessionId: string, userId: string, setter: (row: SeminarAttendance | null) => void) {
+  return onSnapshot(doc(db, "seminarAttendance", `${seminarId}_${sessionId}_${userId}`), (snapshot) => setter(snapshot.exists() ? ({ id: snapshot.id, ...snapshot.data() } as SeminarAttendance) : null));
 }
 export async function addSeminarQuestion(
   seminarId: string,
@@ -330,6 +340,12 @@ export async function addSeminarQuestion(
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   });
+}
+export async function updateSeminarQuestion(questionId: string, input: Omit<SeminarQuestion, "id">) {
+  await updateDoc(doc(db, "seminarQuestions", questionId), { ...input, updatedAt: serverTimestamp() });
+}
+export async function deleteSeminarQuestion(questionId: string) {
+  await deleteDoc(doc(db, "seminarQuestions", questionId));
 }
 export async function saveParticipantResponse(
   seminarId: string,
@@ -361,6 +377,10 @@ export async function submitSeminarAnswers(
     { attempt: SeminarQuestionAttempt }
   >(functions, "submitSeminarAudienceAnswers");
   return (await call({ seminarId, eventId, answers })).data.attempt;
+}
+export async function submitParticipantAnswers(seminarId: string, eventId: string, answers: Record<string, string>) {
+  const call = httpsCallable<{ seminarId: string; eventId: string; answers: Record<string, string> }, { responseCount: number }>(functions, "submitSeminarParticipantAnswers");
+  return (await call({ seminarId, eventId, answers })).data;
 }
 export async function markSeminarAnswerAttempt(input: {
   attemptId: string;

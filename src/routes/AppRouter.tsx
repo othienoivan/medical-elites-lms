@@ -143,6 +143,7 @@ const SeminarManagementPage = lazy(() => import("../pages/SeminarManagementPage"
 const SeminarHubPage = lazy(() => import("../pages/SeminarHubPage"));
 const SeminarCompetitionManagerPage = lazy(() => import("../pages/SeminarCompetitionManagerPage"));
 const SeminarLivePage = lazy(() => import("../pages/SeminarLivePage"));
+const SeminarParticipantsPage = lazy(() => import("../pages/SeminarParticipantsPage"));
 
 
 const MarketplaceHomePage = lazy(() => import("../pages/marketplace/MarketplaceHomePage"));
@@ -578,6 +579,7 @@ export default function AppRouter() {
         <Route path="/seminar/:seminarId" element={<ProtectedRoute allowedRoles={ADMIN_OPERATION_ROLES}><SeminarManagementPage /></ProtectedRoute>} />
         <Route path="/seminar/:seminarId/competition" element={<ProtectedRoute allowedRoles={ADMIN_OPERATION_ROLES}><SeminarCompetitionManagerPage /></ProtectedRoute>} />
         <Route path="/seminar/:seminarId/live" element={<SeminarLivePage />} />
+        <Route path="/seminar/:seminarId/participants" element={<ProtectedRoute allowedRoles={["student", ...ADMIN_OPERATION_ROLES]}><SeminarParticipantsPage /></ProtectedRoute>} />
 
         <Route
           path="/tutor/finance"

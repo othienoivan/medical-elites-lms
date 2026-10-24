@@ -5109,6 +5109,77 @@ export const getPublicSeminarQuestions = onCall(
   },
 );
 
+/** Lets the seminar owner or authorised attendance officer confirm attendance and notifies the learner. */
+export const verifySeminarAttendance = onCall(
+  { region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
+    const input = (request.data ?? {}) as Record<string, unknown>;
+    const attendanceId = financeText(input.attendanceId, 400);
+    const status = financeText(input.status, 20);
+    if (!attendanceId || !["confirmed", "rejected"].includes(status)) throw new HttpsError("invalid-argument", "Choose a valid attendance record and decision.");
+    const attendance = await db.collection("seminarAttendance").doc(attendanceId).get();
+    if (!attendance.exists) throw new HttpsError("not-found", "Attendance record not found.");
+    const seminarId = financeText(attendance.get("seminarId"), 180);
+    const [profile, seminar, membership] = await Promise.all([
+      assertTutorProfile(request.auth.uid),
+      db.collection("seminars").doc(seminarId).get(),
+      db.collection("seminarCommittee").doc(`${seminarId}_${request.auth.uid}`).get(),
+    ]);
+    const isAdmin = String(profile.get("role") ?? "") === "admin";
+    const isOwner = seminar.exists && seminar.get("ownerUid") === request.auth.uid;
+    const isAttendanceOfficer = membership.exists && membership.get("active") === true && membership.get("role") === "Registration and Attendance Coordinator";
+    if (!isAdmin && !isOwner && !isAttendanceOfficer) throw new HttpsError("permission-denied", "Attendance confirmation requires the Registration and Attendance Coordinator.");
+    const userId = financeText(attendance.get("userId"), 180);
+    const batch = db.batch();
+    batch.update(attendance.ref, { status, verifiedByUid: request.auth.uid, verifiedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    if (userId) {
+      const notification = db.collection("notifications").doc(`seminar_attendance_${attendanceId}_${status}`);
+      batch.set(notification, { userUid: userId, createdByUid: request.auth.uid, title: status === "confirmed" ? "Seminar attendance confirmed" : "Seminar attendance requires attention", body: status === "confirmed" ? `Your attendance for ${financeText(attendance.get("sessionTitle"), 240) || "the seminar session"} has been confirmed.` : `Your attendance for ${financeText(attendance.get("sessionTitle"), 240) || "the seminar session"} was not confirmed. Please contact the attendance officer.`, type: "academic", priority: "normal", link: `/seminar/${seminarId}/participants`, isRead: false, isArchived: false, createdAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
+    await batch.commit();
+    return { ok: true as const };
+  },
+);
+
+/** Captures participant-typed answers and immediately publishes transparent response records. */
+export const submitSeminarParticipantAnswers = onCall(
+  { region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in as a participant.");
+    const input = (request.data ?? {}) as Record<string, unknown>;
+    const seminarId = financeText(input.seminarId, 180);
+    const eventId = financeText(input.eventId, 180);
+    const answers = input.answers && typeof input.answers === "object" ? input.answers as Record<string, unknown> : {};
+    if (!seminarId || !eventId) throw new HttpsError("invalid-argument", "Choose a live seminar event.");
+    const [event, profile, attendanceSnapshot, questionSnapshot] = await Promise.all([
+      db.collection("seminarEvents").doc(eventId).get(),
+      db.collection("users").doc(request.auth.uid).get(),
+      db.collection("seminarAttendance").where("userId", "==", request.auth.uid).get(),
+      db.collection("seminarQuestions").where("seminarId", "==", seminarId).get(),
+    ]);
+    if (!event.exists || financeText(event.get("seminarId"), 180) !== seminarId || event.get("status") !== "live") throw new HttpsError("failed-precondition", "Participant questions are not currently open.");
+    const confirmed = attendanceSnapshot.docs.some((item) => financeText(item.get("seminarId"), 180) === seminarId && item.get("status") === "confirmed");
+    if (!confirmed) throw new HttpsError("permission-denied", "Your attendance must be confirmed before you can submit participant answers.");
+    const questions = questionSnapshot.docs.filter((item) => financeText(item.get("eventId"), 180) === eventId);
+    if (!questions.length) throw new HttpsError("failed-precondition", "No questions are available for this event.");
+    const participantName = financeText(profile.get("fullName") ?? request.auth.token.email, 240) || "Participant";
+    const department = financeText(profile.get("department") ?? profile.get("departmentName") ?? profile.get("programmeTitle"), 240) || "Department not recorded";
+    const programme = financeText(profile.get("programmeTitle"), 240);
+    const className = financeText(profile.get("className") ?? profile.get("yearOfStudy") ?? profile.get("academicYear"), 160);
+    const cleanAnswers: Record<string, string> = {};
+    const batch = db.batch();
+    for (const question of questions) {
+      const response = financeText(answers[question.id], 12000);
+      cleanAnswers[question.id] = response;
+      batch.set(db.collection("seminarParticipantResponses").doc(`${seminarId}_${request.auth.uid}_${question.id}`), { seminarId, eventId, participantId: request.auth.uid, participantName, department, programme, className, questionId: question.id, questionPrompt: financeText(question.get("prompt"), 12000), response, submittedByUid: request.auth.uid, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    }
+    batch.set(db.collection("seminarParticipantSubmissions").doc(`${seminarId}_${eventId}_${request.auth.uid}`), { seminarId, eventId, userId: request.auth.uid, participantName, department, programme, className, answers: cleanAnswers, submittedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    await batch.commit();
+    return { responseCount: questions.length };
+  },
+);
+
 /** Stores a trusted audience attempt and automatically marks only objective items. */
 export const submitSeminarAudienceAnswers = onCall(
   { region: "us-central1", timeoutSeconds: 60, memory: "256MiB", enforceAppCheck: false },
@@ -5118,7 +5189,7 @@ export const submitSeminarAudienceAnswers = onCall(
     if(!seminarId||!eventId)throw new HttpsError("invalid-argument","Choose a seminar event.");const seminar=await db.collection("seminars").doc(seminarId).get();if(!seminar.exists)throw new HttpsError("not-found","This seminar is not available.");const seminarEvent=await db.collection("seminarEvents").doc(eventId).get();if(!seminarEvent.exists||financeText(seminarEvent.get("seminarId"),180)!==seminarId||seminarEvent.get("status")!=="live")throw new HttpsError("failed-precondition","This event's questions are not currently open.");
     const questionSnapshot=await db.collection("seminarQuestions").where("seminarId","==",seminarId).get();const questions=questionSnapshot.docs.filter(item=>financeText(item.get("eventId"),180)===eventId);if(questions.length===0)throw new HttpsError("failed-precondition","No participant questions are available for this live event.");
     let score=0,maximum=0;let pendingSubjective=false;const cleanAnswers:Record<string,string>={};for(const question of questions){const answer=financeText(answers[question.id],12000);cleanAnswers[question.id]=answer;const type=financeText(question.get("type"),40);if(type==="mcq"){const marks=Math.max(0,Number(question.get("marks")??0)||0);maximum+=marks;if(answer&&answer===financeText(question.get("correctOption"),1000))score+=marks}else pendingSubjective=true}
-    const profile=await db.collection("users").doc(request.auth.uid).get();const participantName=financeText(profile.get("fullName")??request.auth.token.email,240)||"Audience participant";const attemptId=`${seminarId}_${eventId}_${request.auth.uid}`;const reference=db.collection("seminarQuestionAttempts").doc(attemptId);const leaderboardRef=db.collection("seminarAudienceLeaderboard").doc(attemptId);const payload={seminarId,eventId,userId:request.auth.uid,participantName,answers:cleanAnswers,score,maximum,pendingSubjective,status:pendingSubjective?"awaiting-review":"marked",submittedAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()};await Promise.all([reference.set(payload,{merge:true}),leaderboardRef.set({seminarId,eventId,userId:request.auth.uid,participantName,score,maximum,pendingSubjective,updatedAt:FieldValue.serverTimestamp()},{merge:true})]);return{attempt:{id:reference.id,...payload,submittedAt:null,updatedAt:null}};
+    const profile=await db.collection("users").doc(request.auth.uid).get();const participantName=financeText(profile.get("fullName")??request.auth.token.email,240)||"Audience participant";const department=financeText(profile.get("department")??profile.get("departmentName")??profile.get("programmeTitle"),240)||"Department not recorded";const attemptId=`${seminarId}_${eventId}_${request.auth.uid}`;const reference=db.collection("seminarQuestionAttempts").doc(attemptId);const leaderboardRef=db.collection("seminarAudienceLeaderboard").doc(attemptId);const payload={seminarId,eventId,userId:request.auth.uid,participantName,department,answers:cleanAnswers,score,maximum,pendingSubjective,status:pendingSubjective?"awaiting-review":"marked",submittedAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()};await Promise.all([reference.set(payload,{merge:true}),leaderboardRef.set({seminarId,eventId,userId:request.auth.uid,participantName,department,score,maximum,pendingSubjective,updatedAt:FieldValue.serverTimestamp()},{merge:true})]);return{attempt:{id:reference.id,...payload,submittedAt:null,updatedAt:null}};
   },
 );
 
@@ -5155,7 +5226,7 @@ export const markSeminarAudienceAttempt = onCall(
   async (request) => {
     if(!request.auth)throw new HttpsError("unauthenticated","Please sign in.");await assertTutorProfile(request.auth.uid);const input=(request.data??{}) as Record<string,unknown>;const attemptId=financeText(input.attemptId,300);const attempt=await db.collection("seminarQuestionAttempts").doc(attemptId).get();if(!attempt.exists)throw new HttpsError("not-found","The audience submission was not found.");
     const seminarId=financeText(attempt.get("seminarId"),180);const seminar=await db.collection("seminars").doc(seminarId).get();const committeeUids=Array.isArray(seminar.get("committeeUids"))?seminar.get("committeeUids") as unknown[]:[];if(!seminar.exists||(seminar.get("ownerUid")!==request.auth.uid&&!committeeUids.includes(request.auth.uid)))throw new HttpsError("permission-denied","You are not authorised to mark this seminar submission.");
-    const score=Number(input.score),maximum=Number(input.maximum);if(!Number.isFinite(score)||!Number.isFinite(maximum)||maximum<=0||score<0||score>maximum)throw new HttpsError("invalid-argument","Enter a valid score and total.");const feedback=financeText(input.feedback,12000);const update={score,maximum,feedback,pendingSubjective:false,status:"marked",markedByUid:request.auth.uid,markedAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()};await Promise.all([attempt.ref.set(update,{merge:true}),db.collection("seminarAudienceLeaderboard").doc(attemptId).set({seminarId,eventId:financeText(attempt.get("eventId"),180),userId:financeText(attempt.get("userId"),180),participantName:financeText(attempt.get("participantName"),240),...update},{merge:true})]);return{attemptId,score,maximum};
+    const score=Number(input.score),maximum=Number(input.maximum);if(!Number.isFinite(score)||!Number.isFinite(maximum)||maximum<=0||score<0||score>maximum)throw new HttpsError("invalid-argument","Enter a valid score and total.");const feedback=financeText(input.feedback,12000);const update={score,maximum,feedback,pendingSubjective:false,status:"marked",markedByUid:request.auth.uid,markedAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()};await Promise.all([attempt.ref.set(update,{merge:true}),db.collection("seminarAudienceLeaderboard").doc(attemptId).set({seminarId,eventId:financeText(attempt.get("eventId"),180),userId:financeText(attempt.get("userId"),180),participantName:financeText(attempt.get("participantName"),240),department:financeText(attempt.get("department"),240),...update},{merge:true})]);return{attemptId,score,maximum};
   },
 );
 

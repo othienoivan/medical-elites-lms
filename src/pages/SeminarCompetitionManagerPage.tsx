@@ -4,7 +4,6 @@ import TutorLayout from "../components/layout/TutorLayout";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import useAuth from "../hooks/useAuth";
-import { uploadFileToStorage } from "../firebase/storage";
 import {
   watchCommittee,
   watchSeminar,
@@ -14,14 +13,15 @@ import {
   addCompetitionEvent,
   updateCompetitionEventStatus,
   updateCompetitionEventRubric,
+  updateCompetitionEventJudgeCount,
   addParticipant,
   addSeminarQuestion,
-  addSeminarResource,
+  updateSeminarQuestion,
+  deleteSeminarQuestion,
   addSeminarSession,
   aiMarkSeminarAnswerAttempt,
   markSeminarAnswerAttempt,
   saveJudgeScore,
-  saveParticipantResponse,
   verifySeminarAttendance,
   watchSeminarAttendance,
   watchCompetitionEvents,
@@ -30,7 +30,6 @@ import {
   watchParticipantResponses,
   watchSeminarQuestions,
   watchSeminarResponseSubmissions,
-  watchSeminarResources,
   watchSeminarSessions,
   type CompetitionEvent,
   type JudgeScore,
@@ -40,7 +39,6 @@ import {
   type SeminarQuestionAttempt,
   type SeminarParticipantResponse,
   type AiSeminarMarkingDraft,
-  type SeminarResource,
   type SeminarSession,
 } from "../firebase/seminarCompetition";
 const field = "w-full rounded-xl border px-3 py-3";
@@ -57,7 +55,6 @@ export default function SeminarCompetitionManagerPage() {
   const [events, setEvents] = useState<CompetitionEvent[]>([]),
     [people, setPeople] = useState<Participant[]>([]),
     [scores, setScores] = useState<JudgeScore[]>([]),
-    [resources, setResources] = useState<SeminarResource[]>([]),
     [sessions, setSessions] = useState<SeminarSession[]>([]),
     [attendance, setAttendance] = useState<SeminarAttendance[]>([]),
     [questions, setQuestions] = useState<SeminarQuestion[]>([]),
@@ -82,12 +79,6 @@ export default function SeminarCompetitionManagerPage() {
     [selected, setSelected] = useState(""),
     [criteria, setCriteria] = useState(defaultRubric.map((item) => ({ ...item, score: 0, comment: "" }))),
     [rubricDrafts, setRubricDrafts] = useState<Record<string, string>>({}),
-    [upload, setUpload] = useState({
-      eventId: "",
-      kind: "questions" as SeminarResource["kind"],
-      title: "",
-    }),
-    [file, setFile] = useState<File | null>(null),
     [session, setSession] = useState({
       title: "",
       date: "",
@@ -103,14 +94,13 @@ export default function SeminarCompetitionManagerPage() {
       markingGuide: "",
       marks: 1,
     }),
-    [participantResponse, setParticipantResponse] = useState({ participantId: "", questionId: "", response: "" }),
+    [editingQuestionId, setEditingQuestionId] = useState(""),
     [message, setMessage] = useState("");
   useEffect(() => {
     const un = [
       watchCompetitionEvents(seminarId, setEvents),
       watchParticipants(seminarId, setPeople),
       watchJudgeScores(seminarId, setScores),
-      watchSeminarResources(seminarId, setResources),
       watchSeminarSessions(seminarId, setSessions),
       watchSeminarAttendance(seminarId, setAttendance),
       watchSeminarQuestions(seminarId, setQuestions),
@@ -137,7 +127,7 @@ export default function SeminarCompetitionManagerPage() {
       (member) =>
         member.uid === currentUser?.uid &&
         member.active &&
-        member.role === "Attendance Officer",
+        member.role === "Registration and Attendance Coordinator",
     );
   const current = people.find((x) => x.id === selected);
   const currentEvent = events.find((event) => event.id === current?.eventId);
@@ -152,17 +142,19 @@ export default function SeminarCompetitionManagerPage() {
       people
         .map((p) => {
           const js = scores.filter((s) => s.participantId === p.id);
+          const requiredJudges = events.find((event) => event.id === p.eventId)?.requiredJudges || 2;
           return {
             p,
             js,
             official:
-              js.length === 2
-                ? js.reduce((n, s) => n + (s.total / s.maximum) * 100, 0) / 2
+              js.length >= requiredJudges
+                ? js.slice(0, requiredJudges).reduce((n, s) => n + (s.total / s.maximum) * 100, 0) / requiredJudges
                 : null,
+            requiredJudges,
           };
         })
         .sort((a, b) => (b.official ?? -1) - (a.official ?? -1)),
-    [people, scores],
+    [people, scores, events],
   );
   async function submitJudge() {
     if (!currentUser || !current) return;
@@ -181,23 +173,10 @@ export default function SeminarCompetitionManagerPage() {
     });
     setMessage("Judge score and checklist published.");
   }
-  async function uploadResource(e: React.FormEvent) {
-    e.preventDefault();
-    if (!file) return;
-    setMessage("Uploading...");
-    const result = await uploadFileToStorage({ file, folder: "documents" });
-    await addSeminarResource(seminarId, {
-      ...upload,
-      fileUrl: result.downloadUrl,
-      fileName: result.fileName,
-    });
-    setMessage("Resource uploaded and published.");
-    setFile(null);
-  }
   return (
     <TutorLayout
       title="Seminar Competition Control"
-      subtitle="Manage events, participants, resources, judge scoring and the public leaderboard."
+      subtitle="Manage events, participant questions, attendance, judge scoring and the public leaderboard."
     >
       <div className="mb-5 flex flex-wrap gap-3">
         <Link
@@ -240,6 +219,7 @@ export default function SeminarCompetitionManagerPage() {
                 title: eventTitle,
                 status: "draft",
                 order: events.length + 1,
+                requiredJudges: 2,
                 rubric: defaultRubric,
                 rubricMaximum: defaultRubric.reduce((sum, item) => sum + item.maximum, 0),
               });
@@ -259,11 +239,14 @@ export default function SeminarCompetitionManagerPage() {
             {events.map((item) => (
               <div className="rounded-xl bg-slate-50 p-3" key={item.id}>
                 <div className="flex items-center justify-between gap-3"><div><b>{item.title}</b><p className="text-xs text-slate-500">Questions and the scoring rubric are available to the audience only while this event is live.</p></div>
-                <select className="rounded-lg border p-2" value={item.status} onChange={(event) => void updateCompetitionEventStatus(item.id, event.target.value as CompetitionEvent["status"])}>
+                <div className="flex flex-wrap gap-2"><select aria-label={`${item.title} required judges`} className="rounded-lg border p-2" value={item.requiredJudges || 2} onChange={(event) => void updateCompetitionEventJudgeCount(item.id, Number(event.target.value) as 1 | 2)}>
+                  <option value={1}>One judge</option>
+                  <option value={2}>Two judges</option>
+                </select><select className="rounded-lg border p-2" value={item.status} onChange={(event) => void updateCompetitionEventStatus(item.id, event.target.value as CompetitionEvent["status"])}>
                   <option value="draft">Draft</option>
                   <option value="live">Live</option>
                   <option value="closed">Closed</option>
-                </select></div>
+                </select></div></div>
                 <textarea className={`${field} mt-3 min-h-28 bg-white`} value={rubricDrafts[item.id] ?? (item.rubric?.length ? item.rubric : defaultRubric).map((criterion) => `${criterion.criterion} | ${criterion.maximum}`).join("\n")} onChange={(event) => setRubricDrafts({ ...rubricDrafts, [item.id]: event.target.value })} aria-label={`${item.title} checklist rubric`} />
                 <Button className="mt-2" variant="outline" onClick={async () => {
                   const lines = (rubricDrafts[item.id] ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
@@ -332,7 +315,7 @@ export default function SeminarCompetitionManagerPage() {
                 </span>
                 <b>
                   {x.official == null
-                    ? `${x.js.length}/2 judges`
+                    ? `${x.js.length}/${x.requiredJudges} judge${x.requiredJudges === 1 ? "" : "s"}`
                     : `${x.official.toFixed(1)}%`}
                 </b>
               </button>
@@ -415,69 +398,6 @@ export default function SeminarCompetitionManagerPage() {
           )}
         </Card>
         <Card>
-          <h2 className="text-xl font-black">
-            Upload questions and scoring resources
-          </h2>
-          <form className="mt-4 space-y-3" onSubmit={uploadResource}>
-            <select
-              required
-              className={field}
-              value={upload.eventId}
-              onChange={(e) =>
-                setUpload({ ...upload, eventId: e.target.value })
-              }
-            >
-              <option value="">Select event</option>
-              {events.map((x) => (
-                <option key={x.id} value={x.id}>
-                  {x.title}
-                </option>
-              ))}
-            </select>
-            <select
-              className={field}
-              value={upload.kind}
-              onChange={(e) =>
-                setUpload({
-                  ...upload,
-                  kind: e.target.value as SeminarResource["kind"],
-                })
-              }
-            >
-              <option value="questions">Questions</option>
-              <option value="marking-guide">Marking guide</option>
-              <option value="checklist">Checklist / rubric</option>
-            </select>
-            <input
-              required
-              className={field}
-              value={upload.title}
-              onChange={(e) => setUpload({ ...upload, title: e.target.value })}
-              placeholder="Resource title"
-            />
-            <input
-              required
-              type="file"
-              accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.csv"
-              onChange={(e) => setFile(e.target.files?.[0] || null)}
-            />
-            <Button type="submit">Upload resource</Button>
-          </form>
-          <div className="mt-4 space-y-2">
-            {resources.map((x) => (
-              <a
-                className="block rounded-xl border p-3 font-semibold text-blue-700"
-                href={x.fileUrl}
-                target="_blank"
-                rel="noreferrer"
-                key={x.id}
-              >
-                {x.title} · {x.kind}
-              </a>
-            ))}
-          </div>
-        </Card>
-        <Card>
           <h2 className="text-xl font-black">Set questions in the browser</h2>
           <p className="mt-1 text-sm text-slate-600">
             MCQs are marked automatically. Short and long answers retain the
@@ -498,7 +418,7 @@ export default function SeminarCompetitionManagerPage() {
                 setMessage("Enter at least two MCQ options, one per line.");
                 return;
               }
-              await addSeminarQuestion(seminarId, {
+              const payload = {
                 eventId: question.eventId,
                 type: question.type,
                 prompt: question.prompt,
@@ -507,7 +427,9 @@ export default function SeminarCompetitionManagerPage() {
                   question.type === "mcq" ? question.correctOption : "",
                 markingGuide: question.markingGuide,
                 marks: question.marks,
-              });
+              };
+              if (editingQuestionId) await updateSeminarQuestion(editingQuestionId, payload);
+              else await addSeminarQuestion(seminarId, payload);
               setQuestion({
                 ...question,
                 prompt: "",
@@ -515,7 +437,8 @@ export default function SeminarCompetitionManagerPage() {
                 correctOption: "",
                 markingGuide: "",
               });
-              setMessage("Question and marking guide saved.");
+              setEditingQuestionId("");
+              setMessage(editingQuestionId ? "Question updated." : "Question and marking guide saved.");
             }}
           >
             <select
@@ -608,37 +531,18 @@ export default function SeminarCompetitionManagerPage() {
             <p className="rounded-xl bg-blue-50 p-3 text-sm font-semibold text-blue-900">
               This question is part of the participant question set. The audience will receive it automatically when this event is set to Live, and access will close when the event closes.
             </p>
-            <Button type="submit">Save question</Button>
+            <div className="flex gap-2"><Button type="submit">{editingQuestionId ? "Update question" : "Save question"}</Button>{editingQuestionId && <Button type="button" variant="outline" onClick={() => { setEditingQuestionId(""); setQuestion({ ...question, prompt: "", optionsText: "", correctOption: "", markingGuide: "" }); }}>Cancel edit</Button>}</div>
           </form>
           <p className="mt-4 text-sm font-semibold text-slate-600">
             {questions.length} browser-authored question
             {questions.length === 1 ? "" : "s"}
           </p>
+          <div className="mt-4 space-y-2">{questions.map((item) => <div key={item.id} className="rounded-xl border p-3"><p className="font-bold">{item.prompt}</p><p className="text-xs text-slate-500">{events.find((event) => event.id === item.eventId)?.title || "Event"} · {item.type} · {item.marks} mark{item.marks === 1 ? "" : "s"}</p><div className="mt-2 flex gap-2"><Button type="button" variant="outline" onClick={() => { setEditingQuestionId(item.id); setQuestion({ eventId: item.eventId, type: item.type, prompt: item.prompt, optionsText: item.options.join("\n"), correctOption: item.correctOption, markingGuide: item.markingGuide, marks: item.marks }); }}>Edit</Button><Button type="button" variant="outline" onClick={async () => { if (!window.confirm("Delete this question? Existing submitted answers will remain in the audit record.")) return; await deleteSeminarQuestion(item.id); if (editingQuestionId === item.id) setEditingQuestionId(""); setMessage("Question deleted."); }}>Delete</Button></div></div>)}</div>
         </Card>
         <Card>
-          <h2 className="text-xl font-black">Publish participant answers</h2>
-          <p className="mt-1 text-sm text-slate-600">Record the answer given by a participant or team. The audience can then inspect it beside the relevant question for transparency.</p>
-          <form className="mt-4 space-y-3" onSubmit={async (event) => {
-            event.preventDefault();
-            const participant = people.find((item) => item.id === participantResponse.participantId);
-            const selectedQuestion = questions.find((item) => item.id === participantResponse.questionId);
-            if (!participant || !selectedQuestion) return;
-            await saveParticipantResponse(seminarId, { eventId: participant.eventId, participantId: participant.id, participantName: participant.name, questionId: selectedQuestion.id, questionPrompt: selectedQuestion.prompt, response: participantResponse.response.trim() });
-            setParticipantResponse({ ...participantResponse, questionId: "", response: "" });
-            setMessage("Participant answer published to the audience.");
-          }}>
-            <select required className={field} value={participantResponse.participantId} onChange={(event) => setParticipantResponse({ participantId: event.target.value, questionId: "", response: "" })}>
-              <option value="">Select participant or team</option>
-              {people.map((item) => <option key={item.id} value={item.id}>{item.name} · {events.find((event) => event.id === item.eventId)?.title || "Event"}</option>)}
-            </select>
-            <select required className={field} value={participantResponse.questionId} onChange={(event) => setParticipantResponse({ ...participantResponse, questionId: event.target.value })}>
-              <option value="">Select question answered</option>
-              {questions.filter((item) => item.eventId === people.find((person) => person.id === participantResponse.participantId)?.eventId).map((item) => <option key={item.id} value={item.id}>{item.prompt.slice(0, 120)}</option>)}
-            </select>
-            <textarea required className={`${field} min-h-32`} value={participantResponse.response} onChange={(event) => setParticipantResponse({ ...participantResponse, response: event.target.value })} placeholder="Enter the participant's answer exactly as given" />
-            <Button type="submit">Publish participant answer</Button>
-          </form>
-          <div className="mt-4 space-y-2">{participantResponses.map((item) => <div key={item.id} className="rounded-xl bg-slate-50 p-3"><p className="font-bold">{item.participantName}</p><p className="mt-1 text-sm text-slate-600">{item.questionPrompt}</p><p className="mt-2 whitespace-pre-wrap text-sm"><strong>Answer:</strong> {item.response}</p></div>)}</div>
+          <h2 className="text-xl font-black">Participant-submitted answers</h2>
+          <p className="mt-1 text-sm text-slate-600">Responses appear automatically when participants submit them from the Participants page. Committee members do not retype answers.</p>
+          <div className="mt-4 space-y-2">{participantResponses.map((item) => <div key={item.id} className="rounded-xl bg-slate-50 p-3"><p className="font-bold">{item.participantName} · {item.department || "Department not recorded"}</p><p className="mt-1 text-sm text-slate-600">{item.questionPrompt}</p><p className="mt-2 whitespace-pre-wrap text-sm"><strong>Answer:</strong> {item.response}</p></div>)}</div>
         </Card>
         <Card>
           <h2 className="text-xl font-black">
@@ -668,6 +572,7 @@ export default function SeminarCompetitionManagerPage() {
                   <div key={attempt.id} className="rounded-xl border p-4">
                     <h3 className="font-black">{attempt.participantName}</h3>
                     <p className="text-sm text-slate-500">
+                      {attempt.department || "Department not recorded"} ·{" "}
                       {events.find((item) => item.id === attempt.eventId)
                         ?.title || "Event"}
                     </p>
@@ -890,16 +795,17 @@ export default function SeminarCompetitionManagerPage() {
           </div>
           <h3 className="mt-6 font-black">Attendance awaiting verification</h3>
           <p className="mt-1 text-sm text-slate-600">
-            Only the seminar owner or a committee member assigned as Attendance
-            Officer can confirm these records.
+            Only the seminar owner or the Registration and Attendance Coordinator can confirm these records.
           </p>
           <div className="mt-3 space-y-3">
             {attendance.map((record) => (
               <div key={record.id} className="rounded-xl border p-3">
                 <b>{record.attendeeName}</b>
                 <p className="text-sm text-slate-500">
-                  {record.attendeeEmail} · {record.sessionTitle} ·{" "}
-                  {record.status}
+                  {record.attendeeEmail} · {record.phoneNumber || "No phone"}
+                </p>
+                <p className="text-sm text-slate-500">
+                  {record.programme || "Programme not recorded"} · {record.className || "Class not recorded"} · {record.sessionTitle} · {record.status}
                 </p>
                 {record.status === "pending" && canVerifyAttendance && (
                   <div className="mt-2 flex gap-2">

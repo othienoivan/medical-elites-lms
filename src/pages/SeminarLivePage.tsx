@@ -8,6 +8,7 @@ import {
   saveAudienceScore,
   getPublicSeminarQuestions,
   registerSeminarAttendance,
+  watchOwnSeminarAttendance,
   submitSeminarAnswers,
   watchAudienceAttempts,
   watchAudienceScores,
@@ -51,6 +52,7 @@ export default function SeminarLivePage() {
     [selectedEvent, setSelectedEvent] = useState(""),
     [selectedSession, setSelectedSession] = useState(""),
     [participationMessage, setParticipationMessage] = useState(""),
+    [attendanceDetails, setAttendanceDetails] = useState({ phoneNumber: "", programme: "", className: "" }),
     [vote, setVote] = useState({ participantId: "", checklist: [] as Array<{ criterion: string; score: number; maximum: number }> }),
     [challenge, setChallenge] = useState({
       eventId: "",
@@ -75,6 +77,18 @@ export default function SeminarLivePage() {
     if (currentUser) return;
     sessionStorage.setItem("redirectAfterLogin", seminarReturnPath);
   }, [currentUser, seminarReturnPath]);
+  useEffect(() => {
+    const profile = (userProfile || {}) as Record<string, unknown>;
+    setAttendanceDetails({ phoneNumber: String(profile.phoneNumber || profile.phone || ""), programme: String(profile.programmeTitle || profile.programme || ""), className: String(profile.className || profile.yearOfStudy || profile.academicYear || "") });
+  }, [userProfile]);
+  useEffect(() => {
+    if (!currentUser || !selectedSession) return;
+    return watchOwnSeminarAttendance(seminarId, selectedSession, currentUser.uid, (record) => {
+      if (record?.status === "confirmed") setParticipationMessage("Attendance confirmed by the attendance officer. You may now use the Participants page.");
+      else if (record?.status === "rejected") setParticipationMessage("Attendance was not confirmed. Please contact the attendance officer.");
+      else if (record?.status === "pending") setParticipationMessage("Attendance captured and sent to the attendance officer for confirmation.");
+    });
+  }, [currentUser, selectedSession, seminarId]);
   useEffect(() => {
     const liveEvents = events.filter((item) => item.status === "live");
     if (!liveEvents.some((item) => item.id === selectedEvent)) {
@@ -109,13 +123,15 @@ export default function SeminarLivePage() {
         .map((p) => {
           const j = judges.filter((x) => x.participantId === p.id),
             a = audience.filter((x) => x.participantId === p.id);
+          const requiredJudges = events.find((event) => event.id === p.eventId)?.requiredJudges || 2;
           return {
             p,
             j,
             official:
-              j.length === 2
-                ? j.reduce((s, x) => s + (x.total / x.maximum) * 100, 0) / 2
+              j.length >= requiredJudges
+                ? j.slice(0, requiredJudges).reduce((s, x) => s + (x.total / x.maximum) * 100, 0) / requiredJudges
                 : null,
+            requiredJudges,
             audience: a.length
               ? a.reduce((s, x) => s + (x.total / x.maximum) * 100, 0) /
                 a.length
@@ -124,7 +140,7 @@ export default function SeminarLivePage() {
           };
         })
         .sort((a, b) => (b.official ?? -1) - (a.official ?? -1)),
-    [people, judges, audience],
+    [people, judges, audience, events],
   );
   const name = String(
     (userProfile as Record<string, unknown> | null)?.fullName ||
@@ -144,9 +160,9 @@ export default function SeminarLivePage() {
           </p>
           <h1 className="mt-3 text-4xl font-black">Seminar Leaderboard</h1>
           <p className="mt-3 max-w-2xl text-blue-100">
-            Official marks are the average of two judges. Audience scoring is
-            published separately and never changes the official rank.
+            Each event specifies whether one or two judges are required. Audience scoring is published separately and never changes the official rank.
           </p>
+          <Link className="mt-5 inline-flex rounded-xl bg-white px-5 py-3 font-bold text-blue-800" to={`/seminar/${seminarId}/participants`}>Open Participants page</Link>
         </div>
       </section>
       <div className="mx-auto max-w-6xl space-y-8 px-5 py-8">
@@ -183,8 +199,13 @@ export default function SeminarLivePage() {
                       </option>
                     ))}
                 </select>
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <input required className="w-full rounded-xl border p-3" value={attendanceDetails.phoneNumber} onChange={(event) => setAttendanceDetails({ ...attendanceDetails, phoneNumber: event.target.value })} placeholder="Phone number" />
+                  <input required className="w-full rounded-xl border p-3" value={attendanceDetails.programme} onChange={(event) => setAttendanceDetails({ ...attendanceDetails, programme: event.target.value })} placeholder="Programme" />
+                  <input required className="w-full rounded-xl border p-3" value={attendanceDetails.className} onChange={(event) => setAttendanceDetails({ ...attendanceDetails, className: event.target.value })} placeholder="Class / year" />
+                </div>
                 <Button
-                  disabled={!selectedSession}
+                  disabled={!selectedSession || !attendanceDetails.phoneNumber.trim() || !attendanceDetails.programme.trim() || !attendanceDetails.className.trim()}
                   onClick={async () => {
                     const session = sessions.find(
                       (item) => item.id === selectedSession,
@@ -196,6 +217,7 @@ export default function SeminarLivePage() {
                       userId: currentUser.uid,
                       attendeeName: name,
                       attendeeEmail: currentUser.email || "",
+                      ...attendanceDetails,
                     });
                     setParticipationMessage(
                       "Attendance captured and sent to the attendance officer for confirmation.",
@@ -326,6 +348,7 @@ export default function SeminarLivePage() {
                 <tr className="border-b bg-slate-50">
                   <th className="p-3">Rank</th>
                   <th className="p-3">Participant</th>
+                  <th className="p-3">Department</th>
                   <th className="p-3">Event</th>
                   <th className="p-3">Score</th>
                   <th className="p-3">Status</th>
@@ -344,6 +367,7 @@ export default function SeminarLivePage() {
                       <td className="p-3 font-semibold">
                         {attempt.participantName}
                       </td>
+                      <td className="p-3">{attempt.department || "Not recorded"}</td>
                       <td className="p-3">
                         {events.find((item) => item.id === attempt.eventId)
                           ?.title || "Event"}
@@ -397,7 +421,7 @@ export default function SeminarLivePage() {
                         : `${x.official.toFixed(1)}%`}
                     </p>
                     <p className="text-sm text-slate-500">
-                      {x.j.length}/2 judge scores · Audience{" "}
+                      {x.j.length}/{x.requiredJudges} judge score{x.requiredJudges === 1 ? "" : "s"} · Audience{" "}
                       {x.audience == null ? "—" : `${x.audience.toFixed(1)}%`} (
                       {x.votes})
                     </p>

@@ -1470,7 +1470,7 @@ service cloud.firestore {
       allow create: if canManageSeminar(request.resource.data.seminarId);
       allow update: if canManageSeminar(resource.data.seminarId)
         && request.resource.data.seminarId == resource.data.seminarId;
-      allow delete: if ownsSeminar(resource.data.seminarId) || isAdmin();
+      allow delete: if canManageSeminar(resource.data.seminarId);
     }
 
     match /seminarAttendance/{attendanceId} {
@@ -1482,7 +1482,7 @@ service cloud.firestore {
         && request.resource.data.userId == request.auth.uid
         && request.resource.data.status == 'pending';
       allow update: if isAdmin() || ownsSeminar(resource.data.seminarId)
-        || (hasSeminarRole(resource.data.seminarId, 'Attendance Officer')
+        || (hasSeminarRole(resource.data.seminarId, 'Registration and Attendance Coordinator')
           && request.resource.data.seminarId == resource.data.seminarId
           && request.resource.data.userId == resource.data.userId
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
@@ -1496,7 +1496,7 @@ service cloud.firestore {
       allow create: if canManageSeminar(request.resource.data.seminarId);
       allow update: if canManageSeminar(resource.data.seminarId)
         && request.resource.data.seminarId == resource.data.seminarId;
-      allow delete: if ownsSeminar(resource.data.seminarId) || isAdmin();
+      allow delete: if canManageSeminar(resource.data.seminarId);
     }
 
     match /seminarParticipantResponses/{responseId} {
@@ -1507,6 +1507,13 @@ service cloud.firestore {
         && request.resource.data.participantId == resource.data.participantId
         && request.resource.data.questionId == resource.data.questionId;
       allow delete: if canManageSeminar(resource.data.seminarId);
+    }
+
+    match /seminarParticipantSubmissions/{submissionId} {
+      allow read: if signedIn() && (
+        resource.data.userId == request.auth.uid
+        || canManageSeminar(resource.data.seminarId));
+      allow create, update, delete: if false;
     }
 
     match /seminarQuestionAttempts/{attemptId} {

@@ -31,7 +31,7 @@ test("seminar manager supports shared Firestore persistence with restricted rule
   assert.match(rules, /request\.resource\.data\.ownerUid == request\.auth\.uid/);
 });
 
-test("seminar competition publishes two-judge averages, checklists and separate audience results", async () => {
+test("seminar competition supports configured judge counts, checklists and separate audience results", async () => {
   const [manager, live, service, routes, rules] = await Promise.all([
     readFile("src/pages/SeminarCompetitionManagerPage.tsx", "utf8"),
     readFile("src/pages/SeminarLivePage.tsx", "utf8"),
@@ -43,9 +43,9 @@ test("seminar competition publishes two-judge averages, checklists and separate 
   assert.match(routes, /\/seminar\/:seminarId\/live/);
   assert.match(manager, /Questions/);
   assert.match(manager, /Marking guide/);
-  assert.match(manager, /Checklist \/ rubric/);
+  assert.match(manager, /Save checklist \/ rubric/);
   assert.match(live, /View published judge checklists/);
-  assert.match(live, /j\.length\s*===\s*2/);
+  assert.match(live, /requiredJudges/);
   assert.match(live, /Audience challenge/);
   assert.match(service, /seminarAudienceScores/);
   assert.match(rules, /match \/seminarJudgeScores/);
@@ -131,6 +131,8 @@ test("audience links support registration, verified attendance, browser question
   assert.match(manager, /Long-answer question/);
   assert.match(management, /Registration and Attendance Coordinator/);
   assert.match(live, /Register attendance/);
+  for (const field of ["phoneNumber", "programme", "className"]) assert.match(live, new RegExp(field));
+  assert.match(live, /Attendance confirmed by the attendance officer/);
   assert.match(live, /Audience question leaderboard/);
   assert.match(service, /seminarAudienceLeaderboard/);
   assert.match(functions, /getPublicSeminarQuestions/);
@@ -140,11 +142,17 @@ test("audience links support registration, verified attendance, browser question
   assert.match(functions, /scope:"ai_seminar_marking"/);
   assert.match(functions, /correctOption/);
   assert.match(rules, /match \/seminarAttendance\/\{attendanceId\}/);
-  assert.match(rules, /hasSeminarRole\(resource\.data\.seminarId, 'Attendance Officer'\)/);
+  assert.match(rules, /hasSeminarRole\(resource\.data\.seminarId, 'Registration and Attendance Coordinator'\)/);
   assert.match(rules, /match \/seminarQuestions\/\{questionId\}/);
   assert.match(rules, /match \/seminarAudienceLeaderboard\/\{entryId\}/);
   assert.doesNotMatch(live, /markingGuide/);
   assert.match(manager, /Review written audience answers/);
+  assert.match(manager, /attempt\.department/);
+  assert.match(manager, /updateSeminarQuestion/);
+  assert.match(manager, /deleteSeminarQuestion/);
+  assert.doesNotMatch(manager, /Upload questions and scoring resources/);
+  assert.match(functions, /export const verifySeminarAttendance/);
+  assert.match(functions, /Seminar attendance confirmed/);
   assert.match(manager, /AI-assisted marking/);
   assert.match(manager, /AI draft — committee review required/);
   assert.match(manager, /Publish reviewed score/);
@@ -177,11 +185,12 @@ test("seminar authentication returns learners to the live event and questions fo
   assert.doesNotMatch(functions, /item\.get\("published"\)===true&&financeText\(item\.get\("eventId"\),180\)===eventId/);
 });
 
-test("students can discover seminars and audiences use transparent practical scoring", async () => {
-  const [hub, studentLayout, manager, live, service, functions, rules, router] = await Promise.all([
+test("students can discover seminars, submit participant answers and audiences use transparent practical scoring", async () => {
+  const [hub, studentLayout, manager, participants, live, service, functions, rules, router] = await Promise.all([
     readFile("src/pages/SeminarHubPage.tsx", "utf8"),
     readFile("src/components/layout/StudentLayout.tsx", "utf8"),
     readFile("src/pages/SeminarCompetitionManagerPage.tsx", "utf8"),
+    readFile("src/pages/SeminarParticipantsPage.tsx", "utf8"),
     readFile("src/pages/SeminarLivePage.tsx", "utf8"),
     readFile("src/firebase/seminarCompetition.ts", "utf8"),
     readFile("functions/src/index.ts", "utf8"),
@@ -196,7 +205,12 @@ test("students can discover seminars and audiences use transparent practical sco
   assert.match(hub, /Join seminar/);
   assert.match(functions, /export const searchPublicSeminars/);
   assert.match(manager, /Save checklist \/ rubric/);
-  assert.match(manager, /Publish participant answer/);
+  assert.doesNotMatch(manager, /Publish participant answer/);
+  assert.match(manager, /Participant-submitted answers/);
+  assert.match(participants, /Submit participant answers/);
+  assert.match(participants, /submitParticipantAnswers/);
+  assert.match(functions, /export const submitSeminarParticipantAnswers/);
+  assert.match(router, /\/seminar\/:seminarId\/participants/);
   assert.match(live, /Audience scores use the same event checklist as the judges/);
   assert.match(live, /Participant answers/);
   assert.match(service, /seminarParticipantResponses/);
