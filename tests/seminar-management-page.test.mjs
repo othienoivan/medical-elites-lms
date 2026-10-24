@@ -215,8 +215,10 @@ test("students can discover seminars, submit participant answers and audiences u
   assert.match(participants, /Submit participant answers/);
   assert.match(participants, /submitParticipantAnswers/);
   assert.match(functions, /export const submitSeminarParticipantAnswers/);
-  assert.match(functions, /has not selected you for a team/);
+  assert.match(functions, /team submission account designated/);
   assert.match(functions, /teamSnapshot/);
+  assert.match(manager, /Designated team submission email/);
+  assert.match(manager, /submit once as a team/);
   assert.match(router, /\/seminar\/:seminarId\/participants/);
   assert.match(live, /Audience scores use the same event checklist as the judges/);
   assert.match(live, /Participant answers/);

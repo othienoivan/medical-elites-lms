@@ -5031,9 +5031,9 @@ exports.submitSeminarParticipantAnswers = (0, https_1.onCall)({ region: "us-cent
     if (!questions.length)
         throw new https_1.HttpsError("failed-precondition", "No questions are available for this event.");
     const signedInEmail = financeText(profile.get("email") ?? request.auth.token.email, 320).toLowerCase();
-    const team = teamSnapshot.docs.find((item) => financeText(item.get("eventId"), 180) === eventId && Array.isArray(item.get("members")) && item.get("members").some((member) => financeText(member.email, 320).toLowerCase() === signedInEmail));
+    const team = teamSnapshot.docs.find((item) => financeText(item.get("eventId"), 180) === eventId && financeText(item.get("submitterEmail"), 320).toLowerCase() === signedInEmail);
     if (!team)
-        throw new https_1.HttpsError("permission-denied", "Your departmental coordinator has not selected you for a team in this event.");
+        throw new https_1.HttpsError("permission-denied", "Sign in with the team submission account designated by your departmental coordinator.");
     const participantId = team.id;
     const participantName = financeText(team.get("name"), 240) || "Participant team";
     const department = financeText(team.get("department"), 240) || financeText(profile.get("department") ?? profile.get("departmentName") ?? profile.get("programmeTitle"), 240) || "Department not recorded";

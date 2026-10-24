@@ -31,6 +31,7 @@ export type Participant = {
   department: string;
   category: string;
   members?: Array<{ name: string; email: string }>;
+  submitterEmail?: string;
 };
 export type JudgeScore = {
   id: string;

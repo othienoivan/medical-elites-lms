@@ -79,6 +79,7 @@ export default function SeminarCompetitionManagerPage() {
       department: "Nursing",
       category: "Departmental",
       membersText: "",
+      submitterEmail: "",
     }),
     [selected, setSelected] = useState(""),
     [criteria, setCriteria] = useState(defaultRubric.map((item) => ({ ...item, score: 0, comment: "" }))),
@@ -249,7 +250,7 @@ export default function SeminarCompetitionManagerPage() {
           <div className="mt-4 space-y-2">
             {events.map((item) => (
               <div className="rounded-xl bg-slate-50 p-3" key={item.id}>
-                <div className="flex items-center justify-between gap-3"><div><b>{item.title}</b><p className="text-xs font-semibold text-blue-700">{item.competitionType === "interdepartmental" ? "Interdepartmental · five departmental teams of five" : `Departmental · ${item.department || "Department not set"} · three teams of five`}</p><p className="text-xs text-slate-500">Questions and the scoring rubric are available to the audience only while this event is live.</p></div>
+                <div className="flex items-center justify-between gap-3"><div><b>{item.title}</b><p className="text-xs font-semibold text-blue-700">{item.competitionType === "interdepartmental" ? "Interdepartmental · one team from each of the five departments · five members per team" : `Departmental · ${item.department || "Department not set"} · three teams of five`}</p><p className="text-xs text-slate-500">Questions and the scoring rubric are available to the audience only while this event is live.</p></div>
                 <div className="flex flex-wrap gap-2"><select aria-label={`${item.title} required judges`} className="rounded-lg border p-2" value={item.requiredJudges || 2} onChange={(event) => void updateCompetitionEventJudgeCount(item.id, Number(event.target.value) as 1 | 2)}>
                   <option value={1}>One judge</option>
                   <option value={2}>Two judges</option>
@@ -277,14 +278,16 @@ export default function SeminarCompetitionManagerPage() {
               if (!selectedEvent) return;
               const members = person.membersText.split("\n").map((line) => { const [name, email] = line.split("|").map((value) => value.trim()); return { name, email: (email || "").toLowerCase() }; }).filter((member) => member.name || member.email);
               if (members.length !== 5 || members.some((member) => !member.name || !member.email.includes("@"))) { setMessage("Enter exactly five team members, one per line, using: Full name | email address."); return; }
+              const submitterEmail = person.submitterEmail.trim().toLowerCase();
+              if (!members.some((member) => member.email === submitterEmail)) { setMessage("The designated submission account must be the registered email of one of the five team members."); return; }
               const eventTeams = people.filter((team) => team.eventId === selectedEvent.id);
               if (selectedEvent.competitionType === "departmental" && eventTeams.length >= 3) { setMessage("A departmental competition is limited to three teams of five."); return; }
               const department = selectedEvent.competitionType === "departmental" ? selectedEvent.department || person.department : person.department;
               if (selectedEvent.competitionType === "interdepartmental" && eventTeams.some((team) => team.department === department)) { setMessage(`${department} already has a representative team in this interdepartmental competition.`); return; }
               if (selectedEvent.competitionType === "interdepartmental" && eventTeams.length >= 5) { setMessage("The five departmental representative teams have already been selected."); return; }
-              await addParticipant(seminarId, { eventId: person.eventId, name: person.name, department, category: selectedEvent.competitionType === "interdepartmental" ? "Interdepartmental" : "Departmental", members });
-              setPerson({ ...person, name: "", membersText: "" });
-              setMessage("Five-member team saved. Selected students can now answer from the Participants page using their registered email addresses.");
+              await addParticipant(seminarId, { eventId: person.eventId, name: person.name, department, category: selectedEvent.competitionType === "interdepartmental" ? "Interdepartmental" : "Departmental", members, submitterEmail });
+              setPerson({ ...person, name: "", membersText: "", submitterEmail: "" });
+              setMessage("Five-member team saved. The designated submission account can now enter the team's agreed answers from the shared computer.");
             }}
           >
             <select
@@ -311,7 +314,8 @@ export default function SeminarCompetitionManagerPage() {
             />
             {events.find((event) => event.id === person.eventId)?.competitionType === "interdepartmental" && <select className={field} value={person.department} onChange={(e) => setPerson({ ...person, department: e.target.value })}>{competitionDepartments.map((department) => <option key={department}>{department}</option>)}</select>}
             <textarea required className={`${field} min-h-36 sm:col-span-2`} value={person.membersText} onChange={(event) => setPerson({ ...person, membersText: event.target.value })} placeholder={"Exactly five manually selected members\nFull name | student@email.com\nFull name | student@email.com"} />
-            <p className="text-sm text-slate-600 sm:col-span-2">The departmental coordinator manually selects five students. Departmental events accept three teams; interdepartmental events accept one team from each of the five departments.</p>
+            <input required type="email" className={field} value={person.submitterEmail} onChange={(event) => setPerson({ ...person, submitterEmail: event.target.value })} placeholder="Designated team submission email" />
+            <p className="text-sm text-slate-600 sm:col-span-2">The departmental coordinator manually selects five students and designates one member's registered account for the shared computer. The five agree on each response and submit once as a team.</p>
             <Button type="submit">Save five-member team</Button>
           </form>
           <div className="mt-5 space-y-2">
@@ -329,6 +333,7 @@ export default function SeminarCompetitionManagerPage() {
                     {x.p.department} · {x.p.members?.length || 0}/5 members
                   </small>
                   {x.p.members?.length ? <small className="mt-1 block text-slate-500">{x.p.members.map((member) => member.name).join(", ")}</small> : null}
+                  {x.p.submitterEmail ? <small className="mt-1 block font-semibold text-blue-700">Submission account: {x.p.submitterEmail}</small> : null}
                 </span>
                 <b>
                   {x.official == null
