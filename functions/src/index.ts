@@ -5152,19 +5152,24 @@ export const submitSeminarParticipantAnswers = onCall(
     const eventId = financeText(input.eventId, 180);
     const answers = input.answers && typeof input.answers === "object" ? input.answers as Record<string, unknown> : {};
     if (!seminarId || !eventId) throw new HttpsError("invalid-argument", "Choose a live seminar event.");
-    const [event, profile, attendanceSnapshot, questionSnapshot] = await Promise.all([
+    const [event, profile, attendanceSnapshot, questionSnapshot, teamSnapshot] = await Promise.all([
       db.collection("seminarEvents").doc(eventId).get(),
       db.collection("users").doc(request.auth.uid).get(),
       db.collection("seminarAttendance").where("userId", "==", request.auth.uid).get(),
       db.collection("seminarQuestions").where("seminarId", "==", seminarId).get(),
+      db.collection("seminarParticipants").where("seminarId", "==", seminarId).get(),
     ]);
     if (!event.exists || financeText(event.get("seminarId"), 180) !== seminarId || event.get("status") !== "live") throw new HttpsError("failed-precondition", "Participant questions are not currently open.");
     const confirmed = attendanceSnapshot.docs.some((item) => financeText(item.get("seminarId"), 180) === seminarId && item.get("status") === "confirmed");
     if (!confirmed) throw new HttpsError("permission-denied", "Your attendance must be confirmed before you can submit participant answers.");
     const questions = questionSnapshot.docs.filter((item) => financeText(item.get("eventId"), 180) === eventId);
     if (!questions.length) throw new HttpsError("failed-precondition", "No questions are available for this event.");
-    const participantName = financeText(profile.get("fullName") ?? request.auth.token.email, 240) || "Participant";
-    const department = financeText(profile.get("department") ?? profile.get("departmentName") ?? profile.get("programmeTitle"), 240) || "Department not recorded";
+    const signedInEmail = financeText(profile.get("email") ?? request.auth.token.email, 320).toLowerCase();
+    const team = teamSnapshot.docs.find((item) => financeText(item.get("eventId"), 180) === eventId && Array.isArray(item.get("members")) && (item.get("members") as Array<Record<string, unknown>>).some((member) => financeText(member.email, 320).toLowerCase() === signedInEmail));
+    if (!team) throw new HttpsError("permission-denied", "Your departmental coordinator has not selected you for a team in this event.");
+    const participantId = team.id;
+    const participantName = financeText(team.get("name"), 240) || "Participant team";
+    const department = financeText(team.get("department"), 240) || financeText(profile.get("department") ?? profile.get("departmentName") ?? profile.get("programmeTitle"), 240) || "Department not recorded";
     const programme = financeText(profile.get("programmeTitle"), 240);
     const className = financeText(profile.get("className") ?? profile.get("yearOfStudy") ?? profile.get("academicYear"), 160);
     const cleanAnswers: Record<string, string> = {};
@@ -5172,9 +5177,9 @@ export const submitSeminarParticipantAnswers = onCall(
     for (const question of questions) {
       const response = financeText(answers[question.id], 12000);
       cleanAnswers[question.id] = response;
-      batch.set(db.collection("seminarParticipantResponses").doc(`${seminarId}_${request.auth.uid}_${question.id}`), { seminarId, eventId, participantId: request.auth.uid, participantName, department, programme, className, questionId: question.id, questionPrompt: financeText(question.get("prompt"), 12000), response, submittedByUid: request.auth.uid, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      batch.set(db.collection("seminarParticipantResponses").doc(`${seminarId}_${participantId}_${question.id}`), { seminarId, eventId, participantId, participantName, department, programme, className, questionId: question.id, questionPrompt: financeText(question.get("prompt"), 12000), response, submittedByUid: request.auth.uid, submittedByEmail: signedInEmail, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     }
-    batch.set(db.collection("seminarParticipantSubmissions").doc(`${seminarId}_${eventId}_${request.auth.uid}`), { seminarId, eventId, userId: request.auth.uid, participantName, department, programme, className, answers: cleanAnswers, submittedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    batch.set(db.collection("seminarParticipantSubmissions").doc(`${seminarId}_${eventId}_${participantId}`), { seminarId, eventId, userId: request.auth.uid, participantId, participantName, department, programme, className, answers: cleanAnswers, submittedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     await batch.commit();
     return { responseCount: questions.length };
   },

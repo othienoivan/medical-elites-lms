@@ -31,7 +31,7 @@ export default function SeminarParticipantsPage() {
       <div className="rounded-2xl bg-gradient-to-r from-blue-900 to-cyan-700 p-6 text-white">
         <p className="text-sm font-black uppercase tracking-widest text-cyan-100">Participant workspace</p>
         <h1 className="mt-2 text-3xl font-black">Live seminar questions</h1>
-        <p className="mt-2 text-blue-100">Your typed responses are captured automatically and published for transparent audience viewing when you submit.</p>
+        <p className="mt-2 text-blue-100">Your typed responses are captured automatically and published for transparent audience viewing when you submit. Your sign-in email must be among the five members manually selected by your departmental coordinator.</p>
         <p className="mt-3 text-sm font-semibold">{String(profile.fullName || "Participant")} · {String(profile.department || profile.departmentName || profile.programmeTitle || "Department not recorded")}</p>
       </div>
       <div className="rounded-2xl border bg-white p-5">

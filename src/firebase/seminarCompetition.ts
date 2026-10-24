@@ -19,6 +19,8 @@ export type CompetitionEvent = {
   status: "draft" | "live" | "closed";
   order: number;
   requiredJudges?: 1 | 2;
+  competitionType?: "departmental" | "interdepartmental";
+  department?: string;
   rubric?: Array<{ criterion: string; maximum: number }>;
   rubricMaximum?: number;
 };
@@ -28,6 +30,7 @@ export type Participant = {
   name: string;
   department: string;
   category: string;
+  members?: Array<{ name: string; email: string }>;
 };
 export type JudgeScore = {
   id: string;

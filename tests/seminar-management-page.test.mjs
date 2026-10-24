@@ -44,6 +44,11 @@ test("seminar competition supports configured judge counts, checklists and separ
   assert.match(manager, /Questions/);
   assert.match(manager, /Marking guide/);
   assert.match(manager, /Save checklist \/ rubric/);
+  assert.match(manager, /Departmental competition/);
+  assert.match(manager, /Interdepartmental competition/);
+  assert.match(manager, /exactly five team members/i);
+  assert.match(manager, /limited to three teams of five/);
+  assert.match(manager, /one team from each of the five departments/);
   assert.match(live, /View published judge checklists/);
   assert.match(live, /requiredJudges/);
   assert.match(live, /Audience challenge/);
@@ -210,6 +215,8 @@ test("students can discover seminars, submit participant answers and audiences u
   assert.match(participants, /Submit participant answers/);
   assert.match(participants, /submitParticipantAnswers/);
   assert.match(functions, /export const submitSeminarParticipantAnswers/);
+  assert.match(functions, /has not selected you for a team/);
+  assert.match(functions, /teamSnapshot/);
   assert.match(router, /\/seminar\/:seminarId\/participants/);
   assert.match(live, /Audience scores use the same event checklist as the judges/);
   assert.match(live, /Participant answers/);
