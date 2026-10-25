@@ -254,7 +254,12 @@ test("students can submit timed team answers and judges produce transparent offi
   assert.match(manager, /Participant-submitted answers/);
   assert.match(participants, /Submit team answers/);
   assert.match(participants, /submitParticipantAnswers/);
+  assert.match(participants, /validateParticipantAccess/);
+  assert.match(participants, /Confirm attendance and team access/);
+  assert.match(participants, /Begin timed event/);
   assert.match(functions, /export const submitSeminarParticipantAnswers/);
+  assert.match(functions, /export const validateSeminarParticipantAccess/);
+  assert.match(functions, /attendance must be confirmed before you can begin/);
   assert.match(functions, /private access code is incorrect/);
   assert.match(functions, /teamSnapshot/);
   assert.match(manager, /Private team access code/);

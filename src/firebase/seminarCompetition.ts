@@ -463,6 +463,18 @@ export async function submitParticipantAnswers(
   >(functions, "submitSeminarParticipantAnswers", { timeout: 30000 });
   return (await call({ seminarId, eventId, teamId, accessCode, answers })).data;
 }
+export async function validateParticipantAccess(
+  seminarId: string,
+  eventId: string,
+  teamId: string,
+  accessCode: string,
+) {
+  const call = httpsCallable<
+    { seminarId: string; eventId: string; teamId: string; accessCode: string },
+    { ok: true; teamName: string; questionCount: number }
+  >(functions, "validateSeminarParticipantAccess", { timeout: 30000 });
+  return (await call({ seminarId, eventId, teamId, accessCode })).data;
+}
 export async function markSeminarAnswerAttempt(input: {
   attemptId: string;
   score: number;

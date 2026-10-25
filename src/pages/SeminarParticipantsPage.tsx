@@ -5,6 +5,7 @@ import useAuth from "../hooks/useAuth";
 import {
   getPublicSeminarQuestions,
   submitParticipantAnswers,
+  validateParticipantAccess,
   watchCompetitionEvents,
   watchParticipants,
   type CompetitionEvent,
@@ -25,7 +26,8 @@ export default function SeminarParticipantsPage() {
   const [activeIndex, setActiveIndex] = useState(0),
     [secondsLeft, setSecondsLeft] = useState(0),
     [eventSecondsLeft, setEventSecondsLeft] = useState(0),
-    [started, setStarted] = useState(false);
+    [started, setStarted] = useState(false),
+    [accessVerified, setAccessVerified] = useState(false);
   const [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
   const profile = (userProfile || {}) as Record<string, unknown>;
@@ -49,21 +51,6 @@ export default function SeminarParticipantsPage() {
     if (!live.some((event) => event.id === eventId))
       setEventId(live[0]?.id || "");
   }, [events, eventId]);
-  useEffect(() => {
-    if (!eventId) {
-      setQuestions([]);
-      return;
-    }
-    void getPublicSeminarQuestions(seminarId, eventId)
-      .then(setQuestions)
-      .catch((error: unknown) =>
-        setMessage(
-          error instanceof Error
-            ? error.message
-            : "Questions could not be loaded.",
-        ),
-      );
-  }, [seminarId, eventId]);
   useEffect(() => {
     if (current && started) setSecondsLeft(current.durationSeconds || 60);
   }, [activeIndex, current?.id, started]);
@@ -157,12 +144,49 @@ export default function SeminarParticipantsPage() {
     };
   }, [started, submit]);
 
-  async function start() {
+  async function verifyAccess() {
     if (!teamId || accessCode.trim().length < 6) {
       setMessage("Select your team and enter its private access code.");
       return;
     }
-    if (!sortedQuestions.length) return;
+    try {
+      setBusy(true);
+      setMessage("");
+      const eligibility = await validateParticipantAccess(
+        seminarId,
+        eventId,
+        teamId,
+        accessCode,
+      );
+      const availableQuestions = await getPublicSeminarQuestions(
+        seminarId,
+        eventId,
+      );
+      if (!availableQuestions.length)
+        throw new Error("No participant questions are currently available.");
+      setQuestions(availableQuestions);
+      setAccessVerified(true);
+      setMessage(
+        `Access confirmed for ${eligibility.teamName}. You may now begin the timed event.`,
+      );
+    } catch (error) {
+      setQuestions([]);
+      setAccessVerified(false);
+      setMessage(
+        error instanceof Error
+          ? error.message
+          : "Your attendance and team access could not be verified.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function start() {
+    if (!accessVerified || !sortedQuestions.length) {
+      setMessage("Confirm attendance and team access before starting.");
+      return;
+    }
     try {
       await document.documentElement.requestFullscreen();
       setAnswers({});
@@ -218,8 +242,12 @@ export default function SeminarParticipantsPage() {
               onChange={(event) => {
                 setEventId(event.target.value);
                 setTeamId("");
+                setAccessCode("");
+                setAccessVerified(false);
+                setQuestions([]);
                 setAnswers({});
               }}
+              disabled={accessVerified}
             >
               <option value="">No live event selected</option>
               {events
@@ -236,7 +264,12 @@ export default function SeminarParticipantsPage() {
             <select
               className="w-full rounded-xl border p-3"
               value={teamId}
-              onChange={(event) => setTeamId(event.target.value)}
+              onChange={(event) => {
+                setTeamId(event.target.value);
+                setAccessVerified(false);
+                setQuestions([]);
+              }}
+              disabled={accessVerified}
             >
               <option value="">Select your five-member team</option>
               {teams
@@ -251,20 +284,38 @@ export default function SeminarParticipantsPage() {
               className="w-full rounded-xl border p-3"
               type="password"
               value={accessCode}
-              onChange={(event) => setAccessCode(event.target.value)}
+              onChange={(event) => {
+                setAccessCode(event.target.value);
+                setAccessVerified(false);
+                setQuestions([]);
+              }}
               placeholder="Private team access code"
+              disabled={accessVerified}
             />
             <p className="text-sm text-slate-600">
               Attendance must be confirmed. Starting requires full-screen mode;
               changing tabs, hiding the page or exiting full screen ends and
               submits the attempt.
             </p>
-            <Button
-              onClick={() => void start()}
-              disabled={!sortedQuestions.length}
-            >
-              Start timed questions
-            </Button>
+            {!accessVerified ? (
+              <Button loading={busy} onClick={() => void verifyAccess()}>
+                Confirm attendance and team access
+              </Button>
+            ) : (
+              <div className="flex flex-wrap gap-3">
+                <Button onClick={() => void start()}>Begin timed event</Button>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setAccessVerified(false);
+                    setQuestions([]);
+                    setMessage("");
+                  }}
+                >
+                  Change team
+                </Button>
+              </div>
+            )}
           </div>
         )}
         {message && (
@@ -359,7 +410,7 @@ export default function SeminarParticipantsPage() {
             </div>
           </section>
         )}
-        {!started && eventId && questions.length === 0 && (
+        {!started && accessVerified && eventId && questions.length === 0 && (
           <p className="rounded-2xl border bg-white p-5 text-slate-600">
             No participant questions are currently available.
           </p>

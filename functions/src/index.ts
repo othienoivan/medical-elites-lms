@@ -5143,6 +5143,34 @@ export const verifySeminarAttendance = onCall(
   },
 );
 
+/** Verifies every participant prerequisite before timed questions can be opened. */
+export const validateSeminarParticipantAccess = onCall(
+  { region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Sign in as a participant.");
+    const input = (request.data ?? {}) as Record<string, unknown>;
+    const seminarId = financeText(input.seminarId, 180);
+    const eventId = financeText(input.eventId, 180);
+    const teamId = financeText(input.teamId, 180);
+    const accessCode = financeText(input.accessCode, 120).trim().toUpperCase();
+    if (!seminarId || !eventId || !teamId || accessCode.length < 6) throw new HttpsError("invalid-argument", "Choose a live event, team and valid access code.");
+    const [event, attendanceSnapshot, questionSnapshot, team] = await Promise.all([
+      db.collection("seminarEvents").doc(eventId).get(),
+      db.collection("seminarAttendance").where("userId", "==", request.auth.uid).get(),
+      db.collection("seminarQuestions").where("seminarId", "==", seminarId).get(),
+      db.collection("seminarParticipants").doc(teamId).get(),
+    ]);
+    if (!event.exists || financeText(event.get("seminarId"), 180) !== seminarId || event.get("status") !== "live") throw new HttpsError("failed-precondition", "Participant questions are not currently open.");
+    const confirmed = attendanceSnapshot.docs.some((item) => financeText(item.get("seminarId"), 180) === seminarId && item.get("status") === "confirmed");
+    if (!confirmed) throw new HttpsError("permission-denied", "Your attendance must be confirmed before you can begin participant questions.");
+    const suppliedCodeHash = createHash("sha256").update(accessCode).digest("hex");
+    if (!team.exists || financeText(team.get("seminarId"), 180) !== seminarId || financeText(team.get("eventId"), 180) !== eventId || !financeText(team.get("accessCodeHash"), 128) || financeText(team.get("accessCodeHash"), 128) !== suppliedCodeHash) throw new HttpsError("permission-denied", "The selected team or private access code is incorrect.");
+    const questionCount = questionSnapshot.docs.filter((item) => financeText(item.get("eventId"), 180) === eventId).length;
+    if (!questionCount) throw new HttpsError("failed-precondition", "No questions are available for this event.");
+    return { ok: true as const, teamName: financeText(team.get("name"), 240) || "Participant team", questionCount };
+  },
+);
+
 /** Captures participant-typed answers and immediately publishes transparent response records. */
 export const submitSeminarParticipantAnswers = onCall(
   { region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false },
