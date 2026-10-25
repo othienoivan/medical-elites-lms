@@ -33,6 +33,9 @@ export type Participant = {
   category: string;
   members?: Array<{ name: string }>;
   accessCodeHash?: string;
+  theoryScore?: number;
+  theoryMaximum?: number;
+  theoryWeightedScore?: number;
 };
 export type JudgeScore = {
   id: string;
@@ -48,6 +51,7 @@ export type JudgeScore = {
     maximum: number;
     comment: string;
   }>;
+  criticalSafetyViolation?: boolean;
 };
 export type AudienceScore = {
   id: string;
@@ -235,11 +239,20 @@ export async function updateCompetitionEventStatus(
     updatedAt: serverTimestamp(),
   });
 }
-export async function updateCompetitionEventJudgeCount(eventId: string, requiredJudges: 1 | 2) {
-  await updateDoc(doc(db, "seminarEvents", eventId), { requiredJudges, updatedAt: serverTimestamp() });
+export async function updateCompetitionEventJudgeCount(
+  eventId: string,
+  requiredJudges: 1 | 2,
+) {
+  await updateDoc(doc(db, "seminarEvents", eventId), {
+    requiredJudges,
+    updatedAt: serverTimestamp(),
+  });
 }
 export async function releaseCompetitionEventResults(eventId: string) {
-  await updateDoc(doc(db, "seminarEvents", eventId), { resultsReleased: true, updatedAt: serverTimestamp() });
+  await updateDoc(doc(db, "seminarEvents", eventId), {
+    resultsReleased: true,
+    updatedAt: serverTimestamp(),
+  });
 }
 export async function addParticipant(
   seminarId: string,
@@ -248,7 +261,9 @@ export async function addParticipant(
   const { accessCode, ...team } = input;
   const bytes = new TextEncoder().encode(accessCode.trim().toUpperCase());
   const hash = await crypto.subtle.digest("SHA-256", bytes);
-  const accessCodeHash = Array.from(new Uint8Array(hash)).map((value) => value.toString(16).padStart(2, "0")).join("");
+  const accessCodeHash = Array.from(new Uint8Array(hash))
+    .map((value) => value.toString(16).padStart(2, "0"))
+    .join("");
   await addDoc(collection(db, "seminarParticipants"), {
     ...team,
     accessCodeHash,
@@ -339,11 +354,27 @@ export async function verifySeminarAttendance(
   id: string,
   status: "confirmed" | "rejected",
 ) {
-  const call = httpsCallable<{ attendanceId: string; status: "confirmed" | "rejected" }, { ok: true }>(functions, "verifySeminarAttendance");
+  const call = httpsCallable<
+    { attendanceId: string; status: "confirmed" | "rejected" },
+    { ok: true }
+  >(functions, "verifySeminarAttendance");
   await call({ attendanceId: id, status });
 }
-export function watchOwnSeminarAttendance(seminarId: string, sessionId: string, userId: string, setter: (row: SeminarAttendance | null) => void) {
-  return onSnapshot(doc(db, "seminarAttendance", `${seminarId}_${sessionId}_${userId}`), (snapshot) => setter(snapshot.exists() ? ({ id: snapshot.id, ...snapshot.data() } as SeminarAttendance) : null));
+export function watchOwnSeminarAttendance(
+  seminarId: string,
+  sessionId: string,
+  userId: string,
+  setter: (row: SeminarAttendance | null) => void,
+) {
+  return onSnapshot(
+    doc(db, "seminarAttendance", `${seminarId}_${sessionId}_${userId}`),
+    (snapshot) =>
+      setter(
+        snapshot.exists()
+          ? ({ id: snapshot.id, ...snapshot.data() } as SeminarAttendance)
+          : null,
+      ),
+  );
 }
 export async function addSeminarQuestion(
   seminarId: string,
@@ -356,8 +387,14 @@ export async function addSeminarQuestion(
     updatedAt: serverTimestamp(),
   });
 }
-export async function updateSeminarQuestion(questionId: string, input: Omit<SeminarQuestion, "id">) {
-  await updateDoc(doc(db, "seminarQuestions", questionId), { ...input, updatedAt: serverTimestamp() });
+export async function updateSeminarQuestion(
+  questionId: string,
+  input: Omit<SeminarQuestion, "id">,
+) {
+  await updateDoc(doc(db, "seminarQuestions", questionId), {
+    ...input,
+    updatedAt: serverTimestamp(),
+  });
 }
 export async function deleteSeminarQuestion(questionId: string) {
   await deleteDoc(doc(db, "seminarQuestions", questionId));
@@ -367,7 +404,11 @@ export async function saveParticipantResponse(
   input: Omit<SeminarParticipantResponse, "id">,
 ) {
   await setDoc(
-    doc(db, "seminarParticipantResponses", `${seminarId}_${input.participantId}_${input.questionId}`),
+    doc(
+      db,
+      "seminarParticipantResponses",
+      `${seminarId}_${input.participantId}_${input.questionId}`,
+    ),
     { ...input, seminarId, updatedAt: serverTimestamp() },
     { merge: true },
   );
@@ -393,8 +434,23 @@ export async function submitSeminarAnswers(
   >(functions, "submitSeminarAudienceAnswers");
   return (await call({ seminarId, eventId, answers })).data.attempt;
 }
-export async function submitParticipantAnswers(seminarId: string, eventId: string, teamId: string, accessCode: string, answers: Record<string, string>) {
-  const call = httpsCallable<{ seminarId: string; eventId: string; teamId: string; accessCode: string; answers: Record<string, string> }, { responseCount: number }>(functions, "submitSeminarParticipantAnswers");
+export async function submitParticipantAnswers(
+  seminarId: string,
+  eventId: string,
+  teamId: string,
+  accessCode: string,
+  answers: Record<string, string>,
+) {
+  const call = httpsCallable<
+    {
+      seminarId: string;
+      eventId: string;
+      teamId: string;
+      accessCode: string;
+      answers: Record<string, string>;
+    },
+    { responseCount: number }
+  >(functions, "submitSeminarParticipantAnswers");
   return (await call({ seminarId, eventId, teamId, accessCode, answers })).data;
 }
 export async function markSeminarAnswerAttempt(input: {
@@ -410,9 +466,10 @@ export async function markSeminarAnswerAttempt(input: {
   return (await call(input)).data;
 }
 export async function aiMarkSeminarAnswerAttempt(attemptId: string) {
-  const call = httpsCallable<
-    { attemptId: string },
-    AiSeminarMarkingDraft
-  >(functions, "aiMarkSeminarAudienceAttempt", { timeout: 540000 });
+  const call = httpsCallable<{ attemptId: string }, AiSeminarMarkingDraft>(
+    functions,
+    "aiMarkSeminarAudienceAttempt",
+    { timeout: 540000 },
+  );
   return (await call({ attemptId })).data;
 }

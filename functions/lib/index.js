@@ -5044,13 +5044,23 @@ exports.submitSeminarParticipantAnswers = (0, https_1.onCall)({ region: "us-cent
     const programme = financeText(profile.get("programmeTitle"), 240);
     const className = financeText(profile.get("className") ?? profile.get("yearOfStudy") ?? profile.get("academicYear"), 160);
     const cleanAnswers = {};
+    let theoryScore = 0;
+    let theoryMaximum = 0;
     const batch = db.batch();
     for (const question of questions) {
         const response = financeText(answers[question.id], 12000);
         cleanAnswers[question.id] = response;
+        if (financeText(question.get("type"), 40) === "mcq") {
+            const marks = Math.max(0, Number(question.get("marks")) || 0);
+            theoryMaximum += marks;
+            if (response && response === financeText(question.get("correctOption"), 1000))
+                theoryScore += marks;
+        }
         batch.set(db.collection("seminarParticipantResponses").doc(`${seminarId}_${participantId}_${question.id}`), { seminarId, eventId, participantId, participantName, department, programme, className, questionId: question.id, questionPrompt: financeText(question.get("prompt"), 12000), response, submittedByUid: request.auth.uid, submittedByEmail: signedInEmail, updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
     }
-    batch.set(db.collection("seminarParticipantSubmissions").doc(`${seminarId}_${eventId}_${participantId}`), { seminarId, eventId, userId: request.auth.uid, participantId, participantName, department, programme, className, answers: cleanAnswers, submittedAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
+    const theoryWeightedScore = theoryMaximum > 0 ? Math.round((theoryScore / theoryMaximum) * 3500) / 100 : 0;
+    batch.set(team.ref, { theoryScore, theoryMaximum, theoryWeightedScore, updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
+    batch.set(db.collection("seminarParticipantSubmissions").doc(`${seminarId}_${eventId}_${participantId}`), { seminarId, eventId, userId: request.auth.uid, participantId, participantName, department, programme, className, answers: cleanAnswers, theoryScore, theoryMaximum, theoryWeightedScore, submittedAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
     await batch.commit();
     return { responseCount: questions.length };
 });
