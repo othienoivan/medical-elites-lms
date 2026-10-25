@@ -4872,6 +4872,7 @@ const SEMINAR_COMMITTEE_ROLES = new Set([
     "Safety and First Aid Coordinator", "Publicity Coordinator", "Documentation and Reporting Coordinator",
     "Registration and Attendance Coordinator", "Monitoring and Evaluation Coordinator",
     "Departmental Track Coordinator", "Programme Student Representative",
+    "Judge",
 ]);
 async function assertSeminarOwner(uid, seminarId) {
     const [profile, seminar] = await Promise.all([
@@ -4969,8 +4970,8 @@ exports.getPublicSeminarQuestions = (0, https_1.onCall)({ region: "us-central1",
     if (!seminarEvent.exists || financeText(seminarEvent.get("seminarId"), 180) !== seminarId || seminarEvent.get("status") !== "live")
         return { questions: [] };
     const snapshot = await db.collection("seminarQuestions").where("seminarId", "==", seminarId).get();
-    const participantQuestions = snapshot.docs.filter(item => financeText(item.get("eventId"), 180) === eventId);
-    return { questions: participantQuestions.map(item => ({ id: item.id, eventId: financeText(item.get("eventId"), 180), type: financeText(item.get("type"), 40), prompt: financeText(item.get("prompt"), 12000), options: Array.isArray(item.get("options")) ? item.get("options").map((value) => financeText(value, 1000)) : [], marks: Math.max(0, Number(item.get("marks") ?? 0) || 0) })) };
+    const participantQuestions = snapshot.docs.filter(item => financeText(item.get("eventId"), 180) === eventId).sort((a, b) => (Number(a.get("order")) || 0) - (Number(b.get("order")) || 0));
+    return { questions: participantQuestions.map(item => ({ id: item.id, eventId: financeText(item.get("eventId"), 180), type: financeText(item.get("type"), 40), prompt: financeText(item.get("prompt"), 12000), options: Array.isArray(item.get("options")) ? item.get("options").map((value) => financeText(value, 1000)) : [], marks: Math.max(0, Number(item.get("marks") ?? 0) || 0), order: Math.max(1, Number(item.get("order")) || 1), durationSeconds: Math.max(10, Math.min(1800, Number(item.get("durationSeconds")) || 60)) })) };
 });
 /** Lets the seminar owner or authorised attendance officer confirm attendance and notifies the learner. */
 exports.verifySeminarAttendance = (0, https_1.onCall)({ region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false }, async (request) => {
@@ -5012,9 +5013,11 @@ exports.submitSeminarParticipantAnswers = (0, https_1.onCall)({ region: "us-cent
     const input = (request.data ?? {});
     const seminarId = financeText(input.seminarId, 180);
     const eventId = financeText(input.eventId, 180);
+    const teamId = financeText(input.teamId, 180);
+    const accessCode = financeText(input.accessCode, 120).trim().toUpperCase();
     const answers = input.answers && typeof input.answers === "object" ? input.answers : {};
-    if (!seminarId || !eventId)
-        throw new https_1.HttpsError("invalid-argument", "Choose a live seminar event.");
+    if (!seminarId || !eventId || !teamId || accessCode.length < 6)
+        throw new https_1.HttpsError("invalid-argument", "Choose a live event, team and valid access code.");
     const [event, profile, attendanceSnapshot, questionSnapshot, teamSnapshot] = await Promise.all([
         db.collection("seminarEvents").doc(eventId).get(),
         db.collection("users").doc(request.auth.uid).get(),
@@ -5031,9 +5034,10 @@ exports.submitSeminarParticipantAnswers = (0, https_1.onCall)({ region: "us-cent
     if (!questions.length)
         throw new https_1.HttpsError("failed-precondition", "No questions are available for this event.");
     const signedInEmail = financeText(profile.get("email") ?? request.auth.token.email, 320).toLowerCase();
-    const team = teamSnapshot.docs.find((item) => financeText(item.get("eventId"), 180) === eventId && financeText(item.get("submitterEmail"), 320).toLowerCase() === signedInEmail);
-    if (!team)
-        throw new https_1.HttpsError("permission-denied", "Sign in with the team submission account designated by your departmental coordinator.");
+    const team = teamSnapshot.docs.find((item) => item.id === teamId && financeText(item.get("eventId"), 180) === eventId);
+    const suppliedCodeHash = (0, node_crypto_1.createHash)("sha256").update(accessCode).digest("hex");
+    if (!team || !financeText(team.get("accessCodeHash"), 128) || financeText(team.get("accessCodeHash"), 128) !== suppliedCodeHash)
+        throw new https_1.HttpsError("permission-denied", "The selected team or private access code is incorrect.");
     const participantId = team.id;
     const participantName = financeText(team.get("name"), 240) || "Participant team";
     const department = financeText(team.get("department"), 240) || financeText(profile.get("department") ?? profile.get("departmentName") ?? profile.get("programmeTitle"), 240) || "Department not recorded";

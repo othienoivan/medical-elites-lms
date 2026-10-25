@@ -57,13 +57,13 @@ const programmes: Record<string, string[]> = {
   "Clinical Medicine": ["Diploma in Clinical Medicine and Community Health"],
 };
 const schedule = [
-  ["Mon 2 Nov", "Continuing", "Opening, ethics, communication, patient safety, infection prevention, baseline assessment and team orientation"],
-  ["Tue 3 Nov", "Continuing", "Departmental theory I, short quizzes and case analysis"],
-  ["Wed 4 Nov", "Continuing", "Departmental theory II, clinical reasoning, common errors and team teach-backs"],
-  ["Thu 5 Nov", "Continuing", "Career guidance, professional updates, theory assessment and practical briefing"],
-  ["Fri 6 Nov", "Extension", "Orientation, shared professional foundations, Nursing and Midwifery case challenges"],
-  ["Sat 7 Nov", "Extension", "Departmental consolidation, teach-backs, theory assessment and practical briefing"],
-  ["Sun 8 Nov", "Extension", "Career guidance, professional updates, theory assessment and provisional nominations"],
+  ["Mon 2 Nov", "All programmes", "Concurrent departmental theory competitions, immediate corrections and practical sessions in departmental venues"],
+  ["Tue 3 Nov", "All programmes", "Concurrent departmental theory competitions, immediate corrections and practical sessions"],
+  ["Wed 4 Nov", "All programmes", "Concurrent departmental theory competitions, corrections, clinical reasoning and practical sessions"],
+  ["Thu 5 Nov", "All programmes", "Concurrent departmental theory and practical competition sessions"],
+  ["Fri 6 Nov", "All programmes", "Concurrent departmental sessions, including extension programmes, with immediate corrections and practicals"],
+  ["Sat 7 Nov", "All programmes", "Departmental consolidation, final qualifiers, corrections and practical sessions"],
+  ["Sun 8 Nov", "Final day", "Interdepartmental competition in the shared venue, verified judging, corrections, final practical session and results"],
 ] as const;
 const committeeRoleTemplates = [
   { role: "Chairperson", responsibilities: "Provide overall leadership and accountability to school management; lead theory and practical planning; present the programme, budget and major decisions; assign owners and deadlines; resolve escalations; monitor quality, expenditure and readiness; authorise delegated changes; present the final report.\n\nKey deliverables: Approved implementation plan, readiness updates and final management report." },
@@ -85,6 +85,7 @@ const committeeRoleTemplates = [
   { role: "Monitoring and Evaluation Coordinator", responsibilities: "Prepare baseline, endline and evaluation tools; monitor delivery and participation; collect feedback from students, tutors, facilitators and judges; identify corrections during delivery; summarise learning and operational results and recommend improvements.\n\nKey deliverables: Evaluation tools, feedback summaries and final evaluation report." },
   { role: "Departmental Track Coordinator", responsibilities: "Lead delivery for Nursing, Midwifery, Pharmacy, Medical Laboratory or Clinical Medicine; consult tutors; select priority skills and supporting theory; coordinate questions, answers, cases, checklists, resources and facilitators; organise categories, teams and rotations; support extension provision; submit verified results and reports.\n\nKey deliverables: Departmental academic package, resource list, team register and delivery report." },
   { role: "Programme Student Representative", responsibilities: "Link programme students with the committee; share approved notices, attendance days, venues and preparation tasks; collect questions, accessibility needs and logistical concerns; encourage attendance and participation; refer registration errors; communicate consolidated feedback; do not alter official rules or results.\n\nKey deliverables: Programme communication updates and consolidated student concerns." },
+  { role: "Judge", responsibilities: "Independently score assigned theory and practical performances using the approved rubric; record evidence-based comments; verify totals; participate in score reconciliation and release results only after the required judging is complete. Judges must not create, edit or upload competition questions.\n\nKey deliverables: Complete score sheets, judging comments and verified released results." },
 ] as const;
 const initialState: SeminarState = {
   tasks: [

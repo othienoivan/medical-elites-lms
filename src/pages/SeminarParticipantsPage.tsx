@@ -1,62 +1,44 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import StudentLayout from "../components/layout/StudentLayout";
 import Button from "../components/ui/Button";
 import useAuth from "../hooks/useAuth";
-import { getPublicSeminarQuestions, submitParticipantAnswers, watchCompetitionEvents, type CompetitionEvent, type SeminarQuestion } from "../firebase/seminarCompetition";
+import { getPublicSeminarQuestions, submitParticipantAnswers, watchCompetitionEvents, watchParticipants, type CompetitionEvent, type Participant, type SeminarQuestion } from "../firebase/seminarCompetition";
 
 export default function SeminarParticipantsPage() {
   const { seminarId = "" } = useParams();
   const { userProfile } = useAuth();
-  const [events, setEvents] = useState<CompetitionEvent[]>([]);
-  const [eventId, setEventId] = useState("");
-  const [questions, setQuestions] = useState<SeminarQuestion[]>([]);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [message, setMessage] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [events, setEvents] = useState<CompetitionEvent[]>([]), [teams, setTeams] = useState<Participant[]>([]);
+  const [eventId, setEventId] = useState(""), [teamId, setTeamId] = useState(""), [accessCode, setAccessCode] = useState("");
+  const [questions, setQuestions] = useState<SeminarQuestion[]>([]), [answers, setAnswers] = useState<Record<string, string>>({});
+  const [activeIndex, setActiveIndex] = useState(0), [secondsLeft, setSecondsLeft] = useState(0), [started, setStarted] = useState(false);
+  const [message, setMessage] = useState(""), [busy, setBusy] = useState(false);
   const profile = (userProfile || {}) as Record<string, unknown>;
+  const sortedQuestions = useMemo(() => [...questions].sort((a, b) => (a.order || 0) - (b.order || 0)), [questions]);
+  const current = sortedQuestions[activeIndex];
 
-  useEffect(() => watchCompetitionEvents(seminarId, setEvents), [seminarId]);
-  useEffect(() => {
-    const live = events.filter((event) => event.status === "live");
-    if (!live.some((event) => event.id === eventId)) setEventId(live[0]?.id || "");
-  }, [events, eventId]);
-  useEffect(() => {
-    if (!eventId) { setQuestions([]); return; }
-    void getPublicSeminarQuestions(seminarId, eventId).then(setQuestions).catch((error: unknown) => setMessage(error instanceof Error ? error.message : "Questions could not be loaded."));
-  }, [seminarId, eventId]);
+  useEffect(() => { const stopEvents = watchCompetitionEvents(seminarId, setEvents); const stopTeams = watchParticipants(seminarId, setTeams); return () => { stopEvents(); stopTeams(); }; }, [seminarId]);
+  useEffect(() => { const live = events.filter((event) => event.status === "live"); if (!live.some((event) => event.id === eventId)) setEventId(live[0]?.id || ""); }, [events, eventId]);
+  useEffect(() => { if (!eventId) { setQuestions([]); return; } void getPublicSeminarQuestions(seminarId, eventId).then(setQuestions).catch((error: unknown) => setMessage(error instanceof Error ? error.message : "Questions could not be loaded.")); }, [seminarId, eventId]);
+  useEffect(() => { if (current && started) setSecondsLeft(current.durationSeconds || 60); }, [activeIndex, current?.id, started]);
 
-  return <StudentLayout>
-    <div className="mx-auto max-w-4xl space-y-6">
-      <div className="rounded-2xl bg-gradient-to-r from-blue-900 to-cyan-700 p-6 text-white">
-        <p className="text-sm font-black uppercase tracking-widest text-cyan-100">Participant workspace</p>
-        <h1 className="mt-2 text-3xl font-black">Live seminar questions</h1>
-        <p className="mt-2 text-blue-100">The five team members agree on one response and use one shared computer. Sign in with the submission account designated by the departmental coordinator; the response will be recorded once under the team.</p>
-        <p className="mt-3 text-sm font-semibold">{String(profile.fullName || "Participant")} · {String(profile.department || profile.departmentName || profile.programmeTitle || "Department not recorded")}</p>
-      </div>
-      <div className="rounded-2xl border bg-white p-5">
-        <label className="text-sm font-bold" htmlFor="participant-event">Live event</label>
-        <select id="participant-event" className="mt-2 w-full rounded-xl border p-3" value={eventId} onChange={(event) => { setEventId(event.target.value); setAnswers({}); setMessage(""); }}>
-          <option value="">No live event selected</option>
-          {events.filter((event) => event.status === "live").map((event) => <option key={event.id} value={event.id}>{event.title}</option>)}
-        </select>
-        <p className="mt-2 text-sm text-slate-600">Attendance must be confirmed before participant answers can be submitted.</p>
-      </div>
-      {message && <p className="rounded-xl bg-blue-50 p-4 font-semibold text-blue-900">{message}</p>}
-      {questions.length > 0 && <form className="space-y-4" onSubmit={async (event) => {
-        event.preventDefault();
-        try { setBusy(true); const result = await submitParticipantAnswers(seminarId, eventId, answers); setMessage(`${result.responseCount} response${result.responseCount === 1 ? "" : "s"} submitted and captured automatically.`); }
-        catch (error) { setMessage(error instanceof Error ? error.message : "Answers could not be submitted."); }
-        finally { setBusy(false); }
-      }}>
-        {questions.map((question, index) => <article key={question.id} className="rounded-2xl border bg-white p-5">
-          <h2 className="font-black">{index + 1}. {question.prompt} <span className="text-sm text-slate-500">({question.marks} marks)</span></h2>
-          {question.type === "mcq" ? <div className="mt-3 space-y-2">{question.options.map((option) => <label key={option} className="flex gap-2 rounded-lg bg-slate-50 p-3"><input required type="radio" name={question.id} value={option} checked={answers[question.id] === option} onChange={(event) => setAnswers({ ...answers, [question.id]: event.target.value })}/><span>{option}</span></label>)}</div> : <textarea required className="mt-3 min-h-32 w-full rounded-xl border p-3" value={answers[question.id] || ""} onChange={(event) => setAnswers({ ...answers, [question.id]: event.target.value })} placeholder="Type your response here" />}
-        </article>)}
-        <Button type="submit" loading={busy}>Submit participant answers</Button>
-      </form>}
-      {eventId && questions.length === 0 && <p className="rounded-2xl border bg-white p-5 text-slate-600">No participant questions are currently available.</p>}
-      <Link className="inline-flex font-bold text-blue-700" to={`/seminar/${seminarId}/live`}>Return to seminar audience page</Link>
-    </div>
-  </StudentLayout>;
+  const submit = useCallback(async (reason?: string) => {
+    if (busy || !started) return;
+    try { setBusy(true); const result = await submitParticipantAnswers(seminarId, eventId, teamId, accessCode, answers); setMessage(`${reason ? `${reason} ` : ""}${result.responseCount} team response${result.responseCount === 1 ? "" : "s"} captured.`); setStarted(false); if (document.fullscreenElement) await document.exitFullscreen(); }
+    catch (error) { setMessage(error instanceof Error ? error.message : "Answers could not be submitted."); }
+    finally { setBusy(false); }
+  }, [accessCode, answers, busy, eventId, seminarId, started, teamId]);
+
+  useEffect(() => { if (!started || !current) return; const timer = window.setInterval(() => setSecondsLeft((value) => { if (value > 1) return value - 1; if (activeIndex < sortedQuestions.length - 1) setActiveIndex((index) => index + 1); else void submit("Time expired."); return 0; }), 1000); return () => window.clearInterval(timer); }, [activeIndex, current, sortedQuestions.length, started, submit]);
+  useEffect(() => { if (!started) return; const enforce = () => { if (document.hidden || !document.fullscreenElement) void submit("The session ended because the page was hidden or full-screen mode was exited."); }; document.addEventListener("visibilitychange", enforce); document.addEventListener("fullscreenchange", enforce); return () => { document.removeEventListener("visibilitychange", enforce); document.removeEventListener("fullscreenchange", enforce); }; }, [started, submit]);
+
+  async function start() { if (!teamId || accessCode.trim().length < 6) { setMessage("Select your team and enter its private access code."); return; } if (!sortedQuestions.length) return; try { await document.documentElement.requestFullscreen(); setAnswers({}); setActiveIndex(0); setStarted(true); setMessage(""); } catch { setMessage("Full-screen permission is required before the timed questions can begin."); } }
+
+  return <StudentLayout><div className="mx-auto max-w-4xl space-y-6 p-4 sm:p-6">
+    <div className="rounded-2xl bg-gradient-to-r from-blue-900 to-cyan-700 p-6 text-white"><p className="text-sm font-black uppercase tracking-widest text-cyan-100">Participant workspace</p><h1 className="mt-2 text-3xl font-black">Timed team questions</h1><p className="mt-2 text-blue-100">The five members agree on one response at the shared computer. Each question advances automatically when its time expires.</p><p className="mt-3 text-sm font-semibold">{String(profile.fullName || "Participant")} · {String(profile.department || profile.departmentName || profile.programmeTitle || "Department not recorded")}</p></div>
+    {!started && <div className="space-y-3 rounded-2xl border bg-white p-5"><label className="text-sm font-bold" htmlFor="participant-event">Live event</label><select id="participant-event" className="w-full rounded-xl border p-3" value={eventId} onChange={(event) => { setEventId(event.target.value); setTeamId(""); setAnswers({}); }}><option value="">No live event selected</option>{events.filter((event) => event.status === "live").map((event) => <option key={event.id} value={event.id}>{event.title} · {event.competitionType === "interdepartmental" ? "Shared venue" : event.department}</option>)}</select><select className="w-full rounded-xl border p-3" value={teamId} onChange={(event) => setTeamId(event.target.value)}><option value="">Select your five-member team</option>{teams.filter((team) => team.eventId === eventId).map((team) => <option key={team.id} value={team.id}>{team.name} · {team.department}</option>)}</select><input className="w-full rounded-xl border p-3" type="password" value={accessCode} onChange={(event) => setAccessCode(event.target.value)} placeholder="Private team access code"/><p className="text-sm text-slate-600">Attendance must be confirmed. Starting requires full-screen mode; changing tabs, hiding the page or exiting full screen ends and submits the attempt.</p><Button onClick={() => void start()} disabled={!sortedQuestions.length}>Start timed questions</Button></div>}
+    {message && <p className="rounded-xl bg-blue-50 p-4 font-semibold text-blue-900">{message}</p>}
+    {started && current && <section className="min-h-[70vh] rounded-2xl border bg-white p-6 shadow-xl"><div className="flex flex-wrap items-center justify-between gap-3"><span className="font-black text-blue-800">Question {activeIndex + 1} of {sortedQuestions.length}</span><span className={`rounded-full px-4 py-2 text-lg font-black ${secondsLeft <= 10 ? "bg-red-100 text-red-700" : "bg-slate-100 text-slate-800"}`}>{secondsLeft}s</span></div><div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-200"><div className="h-full bg-blue-700" style={{ width: `${Math.max(0, secondsLeft / (current.durationSeconds || 60) * 100)}%` }}/></div><h2 className="mt-8 text-xl font-black">{current.prompt} <span className="text-sm text-slate-500">({current.marks} marks)</span></h2>{current.type === "mcq" ? <div className="mt-5 space-y-3">{current.options.map((option) => <label key={option} className="flex gap-3 rounded-xl bg-slate-50 p-4"><input type="radio" name={current.id} value={option} checked={answers[current.id] === option} onChange={(event) => setAnswers({ ...answers, [current.id]: event.target.value })}/><span>{option}</span></label>)}</div> : <textarea className="mt-5 min-h-48 w-full rounded-xl border p-4" value={answers[current.id] || ""} onChange={(event) => setAnswers({ ...answers, [current.id]: event.target.value })} placeholder="Type the team's agreed response"/>}<div className="mt-8 flex justify-between gap-3"><Button variant="outline" disabled={activeIndex === 0} onClick={() => setActiveIndex((index) => Math.max(0, index - 1))}>Back</Button>{activeIndex < sortedQuestions.length - 1 ? <Button onClick={() => setActiveIndex((index) => index + 1)}>Next</Button> : <Button loading={busy} onClick={() => void submit()}>Submit team answers</Button>}</div></section>}
+    {!started && eventId && questions.length === 0 && <p className="rounded-2xl border bg-white p-5 text-slate-600">No participant questions are currently available.</p>}<Link className="inline-flex font-bold text-blue-700" to={`/seminar/${seminarId}/live`}>Return to seminar audience page</Link>
+  </div></StudentLayout>;
 }

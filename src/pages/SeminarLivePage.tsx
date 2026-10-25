@@ -124,14 +124,16 @@ export default function SeminarLivePage() {
           const j = judges.filter((x) => x.participantId === p.id),
             a = audience.filter((x) => x.participantId === p.id);
           const requiredJudges = events.find((event) => event.id === p.eventId)?.requiredJudges || 2;
+          const resultsReleased = events.find((event) => event.id === p.eventId)?.resultsReleased === true;
           return {
             p,
             j,
             official:
-              j.length >= requiredJudges
+              resultsReleased && j.length >= requiredJudges
                 ? j.slice(0, requiredJudges).reduce((s, x) => s + (x.total / x.maximum) * 100, 0) / requiredJudges
                 : null,
             requiredJudges,
+            resultsReleased,
             audience: a.length
               ? a.reduce((s, x) => s + (x.total / x.maximum) * 100, 0) /
                 a.length
@@ -427,7 +429,7 @@ export default function SeminarLivePage() {
                     </p>
                   </div>
                 </div>
-                {x.j.length > 0 && (
+                {x.resultsReleased && x.j.length > 0 && (
                   <details className="mt-4 rounded-xl bg-slate-50 p-4">
                     <summary className="cursor-pointer font-bold">
                       View published judge checklists

@@ -1419,7 +1419,9 @@ service cloud.firestore {
     }
     match /seminarJudgeScores/{documentId} {
       allow read: if true;
-      allow create, update: if canManageSeminar(request.resource.data.seminarId)
+      allow create, update: if (isAdmin() || ownsSeminar(request.resource.data.seminarId)
+          || hasSeminarRole(request.resource.data.seminarId, 'Judge')
+          || hasSeminarRole(request.resource.data.seminarId, 'Competition and Assessment Coordinator'))
         && request.resource.data.judgeUid == request.auth.uid
         && request.resource.data.maximum > 0
         && request.resource.data.total >= 0
@@ -1493,10 +1495,13 @@ service cloud.firestore {
 
     match /seminarQuestions/{questionId} {
       allow read: if canManageSeminar(resource.data.seminarId);
-      allow create: if canManageSeminar(request.resource.data.seminarId);
-      allow update: if canManageSeminar(resource.data.seminarId)
+      allow create: if isAdmin() || ownsSeminar(request.resource.data.seminarId)
+        || hasSeminarRole(request.resource.data.seminarId, 'Departmental Track Coordinator');
+      allow update: if (isAdmin() || ownsSeminar(resource.data.seminarId)
+          || hasSeminarRole(resource.data.seminarId, 'Departmental Track Coordinator'))
         && request.resource.data.seminarId == resource.data.seminarId;
-      allow delete: if canManageSeminar(resource.data.seminarId);
+      allow delete: if isAdmin() || ownsSeminar(resource.data.seminarId)
+        || hasSeminarRole(resource.data.seminarId, 'Departmental Track Coordinator');
     }
 
     match /seminarParticipantResponses/{responseId} {

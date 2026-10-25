@@ -23,6 +23,7 @@ export type CompetitionEvent = {
   department?: string;
   rubric?: Array<{ criterion: string; maximum: number }>;
   rubricMaximum?: number;
+  resultsReleased?: boolean;
 };
 export type Participant = {
   id: string;
@@ -30,8 +31,8 @@ export type Participant = {
   name: string;
   department: string;
   category: string;
-  members?: Array<{ name: string; email: string }>;
-  submitterEmail?: string;
+  members?: Array<{ name: string }>;
+  accessCodeHash?: string;
 };
 export type JudgeScore = {
   id: string;
@@ -102,6 +103,8 @@ export type SeminarQuestion = {
   correctOption: string;
   markingGuide: string;
   marks: number;
+  order?: number;
+  durationSeconds?: number;
   published?: boolean;
 };
 export type SeminarQuestionAttempt = {
@@ -235,12 +238,20 @@ export async function updateCompetitionEventStatus(
 export async function updateCompetitionEventJudgeCount(eventId: string, requiredJudges: 1 | 2) {
   await updateDoc(doc(db, "seminarEvents", eventId), { requiredJudges, updatedAt: serverTimestamp() });
 }
+export async function releaseCompetitionEventResults(eventId: string) {
+  await updateDoc(doc(db, "seminarEvents", eventId), { resultsReleased: true, updatedAt: serverTimestamp() });
+}
 export async function addParticipant(
   seminarId: string,
-  input: Omit<Participant, "id">,
+  input: Omit<Participant, "id" | "accessCodeHash"> & { accessCode: string },
 ) {
+  const { accessCode, ...team } = input;
+  const bytes = new TextEncoder().encode(accessCode.trim().toUpperCase());
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  const accessCodeHash = Array.from(new Uint8Array(hash)).map((value) => value.toString(16).padStart(2, "0")).join("");
   await addDoc(collection(db, "seminarParticipants"), {
-    ...input,
+    ...team,
+    accessCodeHash,
     seminarId,
     createdAt: serverTimestamp(),
   });
@@ -382,9 +393,9 @@ export async function submitSeminarAnswers(
   >(functions, "submitSeminarAudienceAnswers");
   return (await call({ seminarId, eventId, answers })).data.attempt;
 }
-export async function submitParticipantAnswers(seminarId: string, eventId: string, answers: Record<string, string>) {
-  const call = httpsCallable<{ seminarId: string; eventId: string; answers: Record<string, string> }, { responseCount: number }>(functions, "submitSeminarParticipantAnswers");
-  return (await call({ seminarId, eventId, answers })).data;
+export async function submitParticipantAnswers(seminarId: string, eventId: string, teamId: string, accessCode: string, answers: Record<string, string>) {
+  const call = httpsCallable<{ seminarId: string; eventId: string; teamId: string; accessCode: string; answers: Record<string, string> }, { responseCount: number }>(functions, "submitSeminarParticipantAnswers");
+  return (await call({ seminarId, eventId, teamId, accessCode, answers })).data;
 }
 export async function markSeminarAnswerAttempt(input: {
   attemptId: string;
