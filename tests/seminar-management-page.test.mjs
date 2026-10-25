@@ -155,7 +155,8 @@ test("public seminar page supports verified attendance and official team results
   for (const field of ["phoneNumber", "programme", "className"])
     assert.match(live, new RegExp(field));
   assert.match(live, /Attendance confirmed by the attendance officer/);
-  assert.doesNotMatch(live, /Audience question leaderboard/);
+  assert.match(live, /Public question leaderboard/);
+  assert.match(live, /Submit public challenge/);
   assert.match(functions, /getPublicSeminarQuestions/);
   assert.match(functions, /submitSeminarAudienceAnswers/);
   assert.match(functions, /markSeminarAudienceAttempt/);
@@ -202,8 +203,9 @@ test("seminar authentication returns learners to the live event and questions fo
   assert.match(login, /sessionStorage\.getItem\("redirectAfterLogin"\)/);
   assert.match(register, /sessionStorage\.getItem\("redirectAfterLogin"\)/);
   assert.match(live, /Create student account/);
-  assert.doesNotMatch(live, /getPublicSeminarQuestions/);
+  assert.match(live, /getPublicSeminarQuestions/);
   assert.match(manager, /timed team question set/);
+  assert.match(manager, /Apply approved 65-mark rubric/);
   assert.doesNotMatch(manager, /Publish to audience immediately/);
   assert.match(service, /updateCompetitionEventStatus/);
   assert.match(functions, /seminarEvent\.get\("status"\)!=="live"/);

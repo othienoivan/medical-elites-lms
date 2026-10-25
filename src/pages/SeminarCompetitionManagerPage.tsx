@@ -121,9 +121,16 @@ async function downloadAttendancePdf(rows: SeminarAttendance[]) {
   pdf.setFontSize(8);
   let y = 25;
   attendanceRows(rows).forEach((row, index) => {
-    const lines = pdf.splitTextToSize(`${index + 1}. ${row.Name} | ${row.Email} | ${row.Phone} | ${row.Programme} | ${row.Class} | ${row.Session} | ${row.Status}`, 265) as string[];
-    if (y + lines.length * 5 > 195) { pdf.addPage("a4", "landscape"); y = 16; }
-    pdf.text(lines, 14, y); y += lines.length * 5 + 2;
+    const lines = pdf.splitTextToSize(
+      `${index + 1}. ${row.Name} | ${row.Email} | ${row.Phone} | ${row.Programme} | ${row.Class} | ${row.Session} | ${row.Status}`,
+      265,
+    ) as string[];
+    if (y + lines.length * 5 > 195) {
+      pdf.addPage("a4", "landscape");
+      y = 16;
+    }
+    pdf.text(lines, 14, y);
+    y += lines.length * 5 + 2;
   });
   pdf.save("seminar-attendance.pdf");
 }
@@ -524,6 +531,30 @@ export default function SeminarCompetitionManagerPage() {
                     }}
                   >
                     Save checklist / rubric
+                  </Button>
+                  <Button
+                    className="ml-2 mt-2"
+                    variant="outline"
+                    onClick={async () => {
+                      await updateCompetitionEventRubric(
+                        item.id,
+                        defaultRubric,
+                      );
+                      setRubricDrafts({
+                        ...rubricDrafts,
+                        [item.id]: defaultRubric
+                          .map(
+                            (criterion) =>
+                              `${criterion.criterion} | ${criterion.maximum}`,
+                          )
+                          .join("\n"),
+                      });
+                      setMessage(
+                        `Approved 10-criterion, 65-mark rubric applied to ${item.title}.`,
+                      );
+                    }}
+                  >
+                    Apply approved 65-mark rubric
                   </Button>
                 </div>
               ))}
@@ -1356,29 +1387,31 @@ export default function SeminarCompetitionManagerPage() {
             Only the seminar owner or the Registration and Attendance
             Coordinator can confirm these records.
           </p>
-          {canVerifyAttendance && <div className="mt-3 flex flex-wrap gap-2">
-            <Button
-              variant="outline"
-              disabled={!attendance.length}
-              onClick={() => void downloadAttendancePdf(attendance)}
-            >
-              Download PDF
-            </Button>
-            <Button
-              variant="outline"
-              disabled={!attendance.length}
-              onClick={() => void downloadAttendanceXlsx(attendance)}
-            >
-              Download XLSX
-            </Button>
-            <Button
-              variant="outline"
-              disabled={!attendance.length}
-              onClick={() => downloadAttendanceCsv(attendance)}
-            >
-              Download CSV
-            </Button>
-          </div>}
+          {canVerifyAttendance && (
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                disabled={!attendance.length}
+                onClick={() => void downloadAttendancePdf(attendance)}
+              >
+                Download PDF
+              </Button>
+              <Button
+                variant="outline"
+                disabled={!attendance.length}
+                onClick={() => void downloadAttendanceXlsx(attendance)}
+              >
+                Download XLSX
+              </Button>
+              <Button
+                variant="outline"
+                disabled={!attendance.length}
+                onClick={() => downloadAttendanceCsv(attendance)}
+              >
+                Download CSV
+              </Button>
+            </div>
+          )}
           <div className="mt-3 space-y-3">
             {attendance.map((record) => (
               <div key={record.id} className="rounded-xl border p-3">
