@@ -267,6 +267,11 @@ test("students can submit timed team answers and judges produce transparent offi
   assert.match(participants, /requestFullscreen/);
   assert.match(participants, /visibilitychange/);
   assert.match(participants, /Question \{activeIndex \+ 1\}/);
+  assert.match(participants, /Event \{Math\.floor\(eventSecondsLeft \/ 60\)\}/);
+  assert.match(participants, /The whole event time expired/);
+  assert.match(participants, /Submission timed out/);
+  assert.doesNotMatch(participants, /<StudentLayout>/);
+  assert.match(manager, /Whole event time \(minutes\)/);
   assert.match(router, /\/seminar\/:seminarId\/judges/);
   assert.match(
     rules,

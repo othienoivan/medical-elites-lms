@@ -14,6 +14,7 @@ import {
   updateCompetitionEventStatus,
   updateCompetitionEventRubric,
   updateCompetitionEventJudgeCount,
+  updateCompetitionEventDuration,
   addParticipant,
   addSeminarQuestion,
   updateSeminarQuestion,
@@ -159,6 +160,7 @@ export default function SeminarCompetitionManagerPage() {
   const [committee, setCommittee] = useState<CommitteeMember[]>([]),
     [ownerUid, setOwnerUid] = useState("");
   const [eventTitle, setEventTitle] = useState(""),
+    [eventDurationMinutes, setEventDurationMinutes] = useState(20),
     [departmentFilter, setDepartmentFilter] = useState<string>(
       competitionDepartments[0],
     ),
@@ -379,6 +381,7 @@ export default function SeminarCompetitionManagerPage() {
                 status: "draft",
                 order: events.length + 1,
                 requiredJudges: 2,
+                durationSeconds: eventDurationMinutes * 60,
                 competitionType,
                 department:
                   competitionType === "departmental" ? eventDepartment : "",
@@ -423,6 +426,19 @@ export default function SeminarCompetitionManagerPage() {
                 ))}
               </select>
             )}
+            <label className="block text-sm font-bold">
+              Whole event time (minutes)
+              <input
+                className={`${field} mt-2`}
+                type="number"
+                min="1"
+                max="240"
+                value={eventDurationMinutes}
+                onChange={(event) =>
+                  setEventDurationMinutes(Number(event.target.value))
+                }
+              />
+            </label>
             <Button type="submit">Add event</Button>
           </form>
           <div className="mt-4 space-y-2">
@@ -479,6 +495,24 @@ export default function SeminarCompetitionManagerPage() {
                       </select>
                     </div>
                   </div>
+                  <label className="mt-3 block text-sm font-bold">
+                    Whole event time (minutes)
+                    <input
+                      className={`${field} mt-2 bg-white`}
+                      type="number"
+                      min="1"
+                      max="240"
+                      defaultValue={Math.round(
+                        (item.durationSeconds || 1200) / 60,
+                      )}
+                      onBlur={(event) =>
+                        void updateCompetitionEventDuration(
+                          item.id,
+                          Number(event.target.value) * 60,
+                        )
+                      }
+                    />
+                  </label>
                   <textarea
                     className={`${field} mt-3 min-h-28 bg-white`}
                     value={

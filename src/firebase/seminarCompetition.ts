@@ -24,6 +24,7 @@ export type CompetitionEvent = {
   rubric?: Array<{ criterion: string; maximum: number }>;
   rubricMaximum?: number;
   resultsReleased?: boolean;
+  durationSeconds?: number;
 };
 export type Participant = {
   id: string;
@@ -248,6 +249,15 @@ export async function updateCompetitionEventJudgeCount(
     updatedAt: serverTimestamp(),
   });
 }
+export async function updateCompetitionEventDuration(
+  eventId: string,
+  durationSeconds: number,
+) {
+  await updateDoc(doc(db, "seminarEvents", eventId), {
+    durationSeconds: Math.max(60, Math.min(14400, Math.round(durationSeconds))),
+    updatedAt: serverTimestamp(),
+  });
+}
 export async function releaseCompetitionEventResults(eventId: string) {
   await updateDoc(doc(db, "seminarEvents", eventId), {
     resultsReleased: true,
@@ -450,7 +460,7 @@ export async function submitParticipantAnswers(
       answers: Record<string, string>;
     },
     { responseCount: number }
-  >(functions, "submitSeminarParticipantAnswers");
+  >(functions, "submitSeminarParticipantAnswers", { timeout: 30000 });
   return (await call({ seminarId, eventId, teamId, accessCode, answers })).data;
 }
 export async function markSeminarAnswerAttempt(input: {

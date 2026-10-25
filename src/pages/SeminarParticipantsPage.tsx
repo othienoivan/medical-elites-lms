@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import StudentLayout from "../components/layout/StudentLayout";
 import Button from "../components/ui/Button";
 import useAuth from "../hooks/useAuth";
 import {
@@ -25,6 +24,7 @@ export default function SeminarParticipantsPage() {
     [answers, setAnswers] = useState<Record<string, string>>({});
   const [activeIndex, setActiveIndex] = useState(0),
     [secondsLeft, setSecondsLeft] = useState(0),
+    [eventSecondsLeft, setEventSecondsLeft] = useState(0),
     [started, setStarted] = useState(false);
   const [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
@@ -34,6 +34,7 @@ export default function SeminarParticipantsPage() {
     [questions],
   );
   const current = sortedQuestions[activeIndex];
+  const submissionLock = useRef(false);
 
   useEffect(() => {
     const stopEvents = watchCompetitionEvents(seminarId, setEvents);
@@ -69,16 +70,30 @@ export default function SeminarParticipantsPage() {
 
   const submit = useCallback(
     async (reason?: string) => {
-      if (busy || !started) return;
+      if (submissionLock.current || !started) return;
+      submissionLock.current = true;
       try {
         setBusy(true);
-        const result = await submitParticipantAnswers(
-          seminarId,
-          eventId,
-          teamId,
-          accessCode,
-          answers,
-        );
+        const result = await Promise.race([
+          submitParticipantAnswers(
+            seminarId,
+            eventId,
+            teamId,
+            accessCode,
+            answers,
+          ),
+          new Promise<never>((_, reject) =>
+            window.setTimeout(
+              () =>
+                reject(
+                  new Error(
+                    "Submission timed out. Check the connection, then try again; your answers remain on this screen.",
+                  ),
+                ),
+              35000,
+            ),
+          ),
+        ]);
         setMessage(
           `${reason ? `${reason} ` : ""}${result.responseCount} team response${result.responseCount === 1 ? "" : "s"} captured.`,
         );
@@ -92,6 +107,7 @@ export default function SeminarParticipantsPage() {
         );
       } finally {
         setBusy(false);
+        submissionLock.current = false;
       }
     },
     [accessCode, answers, busy, eventId, seminarId, started, teamId],
@@ -112,6 +128,19 @@ export default function SeminarParticipantsPage() {
     );
     return () => window.clearInterval(timer);
   }, [activeIndex, current, sortedQuestions.length, started, submit]);
+  useEffect(() => {
+    if (!started) return;
+    const timer = window.setInterval(
+      () =>
+        setEventSecondsLeft((value) => {
+          if (value > 1) return value - 1;
+          void submit("The whole event time expired.");
+          return 0;
+        }),
+      1000,
+    );
+    return () => window.clearInterval(timer);
+  }, [started, submit]);
   useEffect(() => {
     if (!started) return;
     const enforce = () => {
@@ -138,6 +167,14 @@ export default function SeminarParticipantsPage() {
       await document.documentElement.requestFullscreen();
       setAnswers({});
       setActiveIndex(0);
+      const selectedEvent = events.find((event) => event.id === eventId);
+      setEventSecondsLeft(
+        selectedEvent?.durationSeconds ||
+          sortedQuestions.reduce(
+            (sum, question) => sum + (question.durationSeconds || 60),
+            0,
+          ),
+      );
       setStarted(true);
       setMessage("");
     } catch {
@@ -148,7 +185,7 @@ export default function SeminarParticipantsPage() {
   }
 
   return (
-    <StudentLayout>
+    <>
       <div className="mx-auto max-w-4xl space-y-6 p-4 sm:p-6">
         <div className="rounded-2xl bg-gradient-to-r from-blue-900 to-cyan-700 p-6 text-white">
           <p className="text-sm font-black uppercase tracking-widest text-cyan-100">
@@ -246,6 +283,12 @@ export default function SeminarParticipantsPage() {
               >
                 {secondsLeft}s
               </span>
+              <span
+                className={`rounded-full px-4 py-2 text-lg font-black ${eventSecondsLeft <= 60 ? "bg-red-100 text-red-700" : "bg-blue-100 text-blue-800"}`}
+              >
+                Event {Math.floor(eventSecondsLeft / 60)}:
+                {String(eventSecondsLeft % 60).padStart(2, "0")}
+              </span>
             </div>
             <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-200">
               <div
@@ -328,6 +371,6 @@ export default function SeminarParticipantsPage() {
           Return to seminar audience page
         </Link>
       </div>
-    </StudentLayout>
+    </>
   );
 }
