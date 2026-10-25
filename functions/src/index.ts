@@ -5161,8 +5161,8 @@ export const validateSeminarParticipantAccess = onCall(
       db.collection("seminarParticipants").doc(teamId).get(),
     ]);
     if (!event.exists || financeText(event.get("seminarId"), 180) !== seminarId || event.get("status") !== "live") throw new HttpsError("failed-precondition", "Participant questions are not currently open.");
-    const confirmed = attendanceSnapshot.docs.some((item) => financeText(item.get("seminarId"), 180) === seminarId && item.get("status") === "confirmed");
-    if (!confirmed) throw new HttpsError("permission-denied", "Your attendance must be confirmed before you can begin participant questions.");
+    const registered = attendanceSnapshot.docs.some((item) => financeText(item.get("seminarId"), 180) === seminarId);
+    if (!registered) throw new HttpsError("permission-denied", "Register your contact and attendance details before beginning participant questions.");
     const suppliedCodeHash = createHash("sha256").update(accessCode).digest("hex");
     if (!team.exists || financeText(team.get("seminarId"), 180) !== seminarId || financeText(team.get("eventId"), 180) !== eventId || !financeText(team.get("accessCodeHash"), 128) || financeText(team.get("accessCodeHash"), 128) !== suppliedCodeHash) throw new HttpsError("permission-denied", "The selected team or private access code is incorrect.");
     const questionCount = questionSnapshot.docs.filter((item) => financeText(item.get("eventId"), 180) === eventId).length;
@@ -5191,8 +5191,8 @@ export const submitSeminarParticipantAnswers = onCall(
       db.collection("seminarParticipants").where("seminarId", "==", seminarId).get(),
     ]);
     if (!event.exists || financeText(event.get("seminarId"), 180) !== seminarId || event.get("status") !== "live") throw new HttpsError("failed-precondition", "Participant questions are not currently open.");
-    const confirmed = attendanceSnapshot.docs.some((item) => financeText(item.get("seminarId"), 180) === seminarId && item.get("status") === "confirmed");
-    if (!confirmed) throw new HttpsError("permission-denied", "Your attendance must be confirmed before you can submit participant answers.");
+    const registered = attendanceSnapshot.docs.some((item) => financeText(item.get("seminarId"), 180) === seminarId);
+    if (!registered) throw new HttpsError("permission-denied", "Register your contact and attendance details before submitting participant answers.");
     const questions = questionSnapshot.docs.filter((item) => financeText(item.get("eventId"), 180) === eventId);
     if (!questions.length) throw new HttpsError("failed-precondition", "No questions are available for this event.");
     const signedInEmail = financeText(profile.get("email") ?? request.auth.token.email, 320).toLowerCase();
@@ -5205,6 +5205,7 @@ export const submitSeminarParticipantAnswers = onCall(
     const programme = financeText(profile.get("programmeTitle"), 240);
     const className = financeText(profile.get("className") ?? profile.get("yearOfStudy") ?? profile.get("academicYear"), 160);
     const cleanAnswers: Record<string, string> = {};
+    const mcqFeedback: Array<{ questionId: string; prompt: string; response: string; correct: boolean; correctOption: string; marksAwarded: number; maximum: number }> = [];
     let theoryScore = 0;
     let theoryMaximum = 0;
     const batch = db.batch();
@@ -5214,15 +5215,45 @@ export const submitSeminarParticipantAnswers = onCall(
       if (financeText(question.get("type"), 40) === "mcq") {
         const marks = Math.max(0, Number(question.get("marks")) || 0);
         theoryMaximum += marks;
-        if (response && response === financeText(question.get("correctOption"), 1000)) theoryScore += marks;
+        const correctOption = financeText(question.get("correctOption"), 1000);
+        const correct = Boolean(response && response === correctOption);
+        if (correct) theoryScore += marks;
+        mcqFeedback.push({ questionId: question.id, prompt: financeText(question.get("prompt"), 12000), response, correct, correctOption, marksAwarded: correct ? marks : 0, maximum: marks });
       }
       batch.set(db.collection("seminarParticipantResponses").doc(`${seminarId}_${participantId}_${question.id}`), { seminarId, eventId, participantId, participantName, department, programme, className, questionId: question.id, questionPrompt: financeText(question.get("prompt"), 12000), response, submittedByUid: request.auth.uid, submittedByEmail: signedInEmail, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     }
     const theoryWeightedScore = theoryMaximum > 0 ? Math.round((theoryScore / theoryMaximum) * 3500) / 100 : 0;
+    const submissionRef = db.collection("seminarParticipantSubmissions").doc(`${seminarId}_${eventId}_${participantId}`);
+    const allowanceRef = db.collection("seminarParticipantAttemptAllowances").doc(`${seminarId}_${eventId}_${participantId}`);
+    const [previousSubmission, allowance] = await Promise.all([submissionRef.get(), allowanceRef.get()]);
+    const attemptsUsed = Math.max(0, Number(previousSubmission.get("attemptsUsed")) || 0);
+    const extraAttempts = Math.max(0, Number(allowance.get("extraAttempts")) || 0);
+    if (attemptsUsed >= 1 + extraAttempts) throw new HttpsError("failed-precondition", "This team has already submitted. Ask the event owner or Departmental Track Coordinator to grant an extra attempt.");
     batch.set(team.ref, { theoryScore, theoryMaximum, theoryWeightedScore, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
-    batch.set(db.collection("seminarParticipantSubmissions").doc(`${seminarId}_${eventId}_${participantId}`), { seminarId, eventId, userId: request.auth.uid, participantId, participantName, department, programme, className, answers: cleanAnswers, theoryScore, theoryMaximum, theoryWeightedScore, submittedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    batch.set(submissionRef, { seminarId, eventId, userId: request.auth.uid, participantId, participantName, department, programme, className, answers: cleanAnswers, theoryScore, theoryMaximum, theoryWeightedScore, attemptsUsed: attemptsUsed + 1, submittedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     await batch.commit();
-    return { responseCount: questions.length };
+    return { responseCount: questions.length, theoryScore: theoryWeightedScore, theoryMaximum: 35, mcqFeedback };
+  },
+);
+
+/** Grants one controlled replacement attempt after an accidental exit or premature submission. */
+export const grantSeminarParticipantExtraAttempt = onCall(
+  { region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
+    const input = (request.data ?? {}) as Record<string, unknown>;
+    const seminarId = financeText(input.seminarId, 180), eventId = financeText(input.eventId, 180), participantId = financeText(input.participantId, 180);
+    if (!seminarId || !eventId || !participantId) throw new HttpsError("invalid-argument", "Choose a seminar event and team.");
+    const [profile, seminar, membership, team] = await Promise.all([
+      db.collection("users").doc(request.auth.uid).get(), db.collection("seminars").doc(seminarId).get(),
+      db.collection("seminarCommittee").doc(`${seminarId}_${request.auth.uid}`).get(), db.collection("seminarParticipants").doc(participantId).get(),
+    ]);
+    const authorised = profile.get("role") === "admin" || seminar.get("ownerUid") === request.auth.uid || (membership.get("active") === true && membership.get("role") === "Departmental Track Coordinator");
+    if (!authorised) throw new HttpsError("permission-denied", "Only the event owner or Departmental Track Coordinator can grant another attempt.");
+    if (!team.exists || financeText(team.get("seminarId"), 180) !== seminarId || financeText(team.get("eventId"), 180) !== eventId) throw new HttpsError("not-found", "The selected team was not found in this event.");
+    const ref = db.collection("seminarParticipantAttemptAllowances").doc(`${seminarId}_${eventId}_${participantId}`);
+    await ref.set({ seminarId, eventId, participantId, extraAttempts: FieldValue.increment(1), grantedByUid: request.auth.uid, grantedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return { ok: true as const };
   },
 );
 
@@ -5232,10 +5263,29 @@ export const submitSeminarAudienceAnswers = onCall(
   async (request) => {
     if(!request.auth)throw new HttpsError("unauthenticated","Sign in before submitting seminar answers.");
     const input=(request.data??{}) as Record<string,unknown>;const seminarId=financeText(input.seminarId,180);const eventId=financeText(input.eventId,180);const answers=input.answers&&typeof input.answers==="object"?input.answers as Record<string,unknown>:{};
-    if(!seminarId||!eventId)throw new HttpsError("invalid-argument","Choose a seminar event.");const seminar=await db.collection("seminars").doc(seminarId).get();if(!seminar.exists)throw new HttpsError("not-found","This seminar is not available.");const seminarEvent=await db.collection("seminarEvents").doc(eventId).get();if(!seminarEvent.exists||financeText(seminarEvent.get("seminarId"),180)!==seminarId||seminarEvent.get("status")!=="live")throw new HttpsError("failed-precondition","This event's questions are not currently open.");
+    if(!seminarId||!eventId)throw new HttpsError("invalid-argument","Choose a seminar event.");const [seminar,seminarEvent,attendanceSnapshot]=await Promise.all([db.collection("seminars").doc(seminarId).get(),db.collection("seminarEvents").doc(eventId).get(),db.collection("seminarAttendance").where("userId","==",request.auth.uid).get()]);if(!seminar.exists)throw new HttpsError("not-found","This seminar is not available.");if(!seminarEvent.exists||financeText(seminarEvent.get("seminarId"),180)!==seminarId||seminarEvent.get("status")!=="live")throw new HttpsError("failed-precondition","This event's questions are not currently open.");if(!attendanceSnapshot.docs.some(item=>financeText(item.get("seminarId"),180)===seminarId))throw new HttpsError("permission-denied","Register your contact and attendance details before starting the public challenge.");
     const questionSnapshot=await db.collection("seminarQuestions").where("seminarId","==",seminarId).get();const questions=questionSnapshot.docs.filter(item=>financeText(item.get("eventId"),180)===eventId);if(questions.length===0)throw new HttpsError("failed-precondition","No participant questions are available for this live event.");
     let score=0,maximum=0;let pendingSubjective=false;const cleanAnswers:Record<string,string>={};for(const question of questions){const answer=financeText(answers[question.id],12000);cleanAnswers[question.id]=answer;const type=financeText(question.get("type"),40);if(type==="mcq"){const marks=Math.max(0,Number(question.get("marks")??0)||0);maximum+=marks;if(answer&&answer===financeText(question.get("correctOption"),1000))score+=marks}else pendingSubjective=true}
-    const profile=await db.collection("users").doc(request.auth.uid).get();const participantName=financeText(profile.get("fullName")??request.auth.token.email,240)||"Audience participant";const department=financeText(profile.get("department")??profile.get("departmentName")??profile.get("programmeTitle"),240)||"Department not recorded";const attemptId=`${seminarId}_${eventId}_${request.auth.uid}`;const reference=db.collection("seminarQuestionAttempts").doc(attemptId);const leaderboardRef=db.collection("seminarAudienceLeaderboard").doc(attemptId);const payload={seminarId,eventId,userId:request.auth.uid,participantName,department,answers:cleanAnswers,score,maximum,pendingSubjective,status:pendingSubjective?"awaiting-review":"marked",submittedAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()};await Promise.all([reference.set(payload,{merge:true}),leaderboardRef.set({seminarId,eventId,userId:request.auth.uid,participantName,department,score,maximum,pendingSubjective,updatedAt:FieldValue.serverTimestamp()},{merge:true})]);return{attempt:{id:reference.id,...payload,submittedAt:null,updatedAt:null}};
+    const profile=await db.collection("users").doc(request.auth.uid).get();const participantName=financeText(profile.get("fullName")??request.auth.token.email,240)||"Audience participant";const department=financeText(profile.get("department")??profile.get("departmentName")??profile.get("programmeTitle"),240)||"Department not recorded";const attemptId=`${seminarId}_${eventId}_${request.auth.uid}`;const reference=db.collection("seminarQuestionAttempts").doc(attemptId);const leaderboardRef=db.collection("seminarAudienceLeaderboard").doc(attemptId);const allowanceRef=db.collection("seminarAudienceAttemptAllowances").doc(attemptId);const [previousAttempt,allowance]=await Promise.all([reference.get(),allowanceRef.get()]);const attemptsUsed=Math.max(0,Number(previousAttempt.get("attemptsUsed"))||0);const extraAttempts=Math.max(0,Number(allowance.get("extraAttempts"))||0);if(attemptsUsed>=1+extraAttempts)throw new HttpsError("failed-precondition","You have already submitted this challenge. Ask the event owner or Departmental Track Coordinator to grant an extra attempt.");const payload={seminarId,eventId,userId:request.auth.uid,participantName,department,answers:cleanAnswers,score,maximum,pendingSubjective,status:pendingSubjective?"awaiting-review":"marked",attemptsUsed:attemptsUsed+1,submittedAt:FieldValue.serverTimestamp(),updatedAt:FieldValue.serverTimestamp()};await Promise.all([reference.set(payload,{merge:true}),leaderboardRef.set({seminarId,eventId,userId:request.auth.uid,participantName,department,score,maximum,pendingSubjective,updatedAt:FieldValue.serverTimestamp()},{merge:true})]);return{attempt:{id:reference.id,...payload,submittedAt:null,updatedAt:null}};
+  },
+);
+
+/** Grants an audience member one replacement challenge attempt. */
+export const grantSeminarAudienceExtraAttempt = onCall(
+  { region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
+    const input = (request.data ?? {}) as Record<string, unknown>;
+    const seminarId = financeText(input.seminarId, 180), eventId = financeText(input.eventId, 180), userId = financeText(input.userId, 180);
+    if (!seminarId || !eventId || !userId) throw new HttpsError("invalid-argument", "Choose an audience submission.");
+    const [profile, seminar, membership] = await Promise.all([db.collection("users").doc(request.auth.uid).get(), db.collection("seminars").doc(seminarId).get(), db.collection("seminarCommittee").doc(`${seminarId}_${request.auth.uid}`).get()]);
+    const authorised = profile.get("role") === "admin" || seminar.get("ownerUid") === request.auth.uid || (membership.get("active") === true && membership.get("role") === "Departmental Track Coordinator");
+    if (!authorised) throw new HttpsError("permission-denied", "Only the event owner or Departmental Track Coordinator can grant another attempt.");
+    const attemptId = `${seminarId}_${eventId}_${userId}`;
+    const attempt = await db.collection("seminarQuestionAttempts").doc(attemptId).get();
+    if (!attempt.exists) throw new HttpsError("not-found", "The audience submission was not found.");
+    await db.collection("seminarAudienceAttemptAllowances").doc(attemptId).set({ seminarId, eventId, userId, extraAttempts: FieldValue.increment(1), grantedByUid: request.auth.uid, grantedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return { ok: true as const };
   },
 );
 

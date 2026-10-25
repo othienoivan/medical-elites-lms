@@ -386,6 +386,31 @@ export function watchOwnSeminarAttendance(
       ),
   );
 }
+export function watchOwnSeminarRegistrations(
+  seminarId: string,
+  sessionIds: string[],
+  userId: string,
+  setter: (rows: SeminarAttendance[]) => void,
+) {
+  const rows = new Map<string, SeminarAttendance>();
+  const publish = () => setter([...rows.values()]);
+  const stops = sessionIds.map((sessionId) =>
+    onSnapshot(
+      doc(db, "seminarAttendance", `${seminarId}_${sessionId}_${userId}`),
+      (snapshot) => {
+        if (snapshot.exists())
+          rows.set(
+            snapshot.id,
+            { id: snapshot.id, ...snapshot.data() } as SeminarAttendance,
+          );
+        else rows.delete(snapshot.id);
+        publish();
+      },
+    ),
+  );
+  if (!sessionIds.length) publish();
+  return () => stops.forEach((stop) => stop());
+}
 export async function addSeminarQuestion(
   seminarId: string,
   input: Omit<SeminarQuestion, "id">,
@@ -459,9 +484,44 @@ export async function submitParticipantAnswers(
       accessCode: string;
       answers: Record<string, string>;
     },
-    { responseCount: number }
+    {
+      responseCount: number;
+      theoryScore: number;
+      theoryMaximum: 35;
+      mcqFeedback: Array<{
+        questionId: string;
+        prompt: string;
+        response: string;
+        correct: boolean;
+        correctOption: string;
+        marksAwarded: number;
+        maximum: number;
+      }>;
+    }
   >(functions, "submitSeminarParticipantAnswers", { timeout: 30000 });
   return (await call({ seminarId, eventId, teamId, accessCode, answers })).data;
+}
+export async function grantParticipantExtraAttempt(
+  seminarId: string,
+  eventId: string,
+  participantId: string,
+) {
+  const call = httpsCallable<
+    { seminarId: string; eventId: string; participantId: string },
+    { ok: true }
+  >(functions, "grantSeminarParticipantExtraAttempt");
+  return (await call({ seminarId, eventId, participantId })).data;
+}
+export async function grantAudienceExtraAttempt(
+  seminarId: string,
+  eventId: string,
+  userId: string,
+) {
+  const call = httpsCallable<
+    { seminarId: string; eventId: string; userId: string },
+    { ok: true }
+  >(functions, "grantSeminarAudienceExtraAttempt");
+  return (await call({ seminarId, eventId, userId })).data;
 }
 export async function validateParticipantAccess(
   seminarId: string,

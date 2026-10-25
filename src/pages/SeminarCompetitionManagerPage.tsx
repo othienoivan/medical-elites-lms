@@ -22,6 +22,8 @@ import {
   addSeminarSession,
   aiMarkSeminarAnswerAttempt,
   markSeminarAnswerAttempt,
+  grantParticipantExtraAttempt,
+  grantAudienceExtraAttempt,
   saveJudgeScore,
   verifySeminarAttendance,
   watchSeminarAttendance,
@@ -745,12 +747,11 @@ export default function SeminarCompetitionManagerPage() {
           </form>
           <div className="mt-5 space-y-2">
             {leaderboard.map((x, i) => (
-              <button
+              <div
                 key={x.p.id}
-                onClick={() => setSelected(x.p.id)}
-                className="flex w-full justify-between rounded-xl border p-3 text-left"
+                className="flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-left"
               >
-                <span>
+                <button onClick={() => setSelected(x.p.id)} className="min-w-0 flex-1 text-left">
                   <b>
                     {i + 1}. {x.p.name}
                   </b>
@@ -762,13 +763,28 @@ export default function SeminarCompetitionManagerPage() {
                       {x.p.members.map((member) => member.name).join(", ")}
                     </small>
                   ) : null}
-                </span>
-                <b>
-                  {x.official == null
-                    ? `${x.js.length}/${x.requiredJudges} judge${x.requiredJudges === 1 ? "" : "s"}`
-                    : `${x.official.toFixed(1)}%`}
-                </b>
-              </button>
+                </button>
+                <div className="flex items-center gap-3">
+                  <b>
+                    {x.official == null
+                      ? `${x.js.length}/${x.requiredJudges} judge${x.requiredJudges === 1 ? "" : "s"}`
+                      : `${x.official.toFixed(1)}%`}
+                  </b>
+                  <Button
+                    variant="outline"
+                    onClick={async () => {
+                      await grantParticipantExtraAttempt(
+                        seminarId,
+                        x.p.eventId,
+                        x.p.id,
+                      );
+                      setMessage(`One extra attempt granted to ${x.p.name}.`);
+                    }}
+                  >
+                    Grant extra attempt
+                  </Button>
+                </div>
+              </div>
             ))}
           </div>
         </Card>
@@ -1132,6 +1148,32 @@ export default function SeminarCompetitionManagerPage() {
             ))}
           </div>
         </Card>
+        <Card>
+          <h2 className="text-xl font-black">Public challenge attempts</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            Grant a replacement attempt only when an audience member exited accidentally or submitted prematurely.
+          </p>
+          <div className="mt-4 space-y-3">
+            {responseAttempts.map((attempt) => (
+              <div key={attempt.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3">
+                <div>
+                  <b>{attempt.participantName}</b>
+                  <p className="text-sm text-slate-500">{attempt.department || "Department not recorded"} · {attempt.score}/{attempt.maximum}</p>
+                </div>
+                <Button
+                  variant="outline"
+                  onClick={async () => {
+                    await grantAudienceExtraAttempt(seminarId, attempt.eventId, attempt.userId);
+                    setMessage(`One extra public challenge attempt granted to ${attempt.participantName}.`);
+                  }}
+                >
+                  Grant extra challenge attempt
+                </Button>
+              </div>
+            ))}
+            {responseAttempts.length === 0 && <p className="text-sm text-slate-500">No public challenge attempts recorded.</p>}
+          </div>
+        </Card>
         {false && (
           <Card>
             <h2 className="text-xl font-black">
@@ -1159,7 +1201,22 @@ export default function SeminarCompetitionManagerPage() {
                   };
                   return (
                     <div key={attempt.id} className="rounded-xl border p-4">
-                      <h3 className="font-black">{attempt.participantName}</h3>
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <h3 className="font-black">{attempt.participantName}</h3>
+                        <Button
+                          variant="outline"
+                          onClick={async () => {
+                            await grantAudienceExtraAttempt(
+                              seminarId,
+                              attempt.eventId,
+                              attempt.userId,
+                            );
+                            setMessage(`One extra public challenge attempt granted to ${attempt.participantName}.`);
+                          }}
+                        >
+                          Grant extra challenge attempt
+                        </Button>
+                      </div>
                       <p className="text-sm text-slate-500">
                         {attempt.department || "Department not recorded"} ·{" "}
                         {events.find((item) => item.id === attempt.eventId)

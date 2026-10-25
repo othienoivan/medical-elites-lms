@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import PublicPageShell from "../components/layout/PublicPageShell";
 import Button from "../components/ui/Button";
@@ -10,6 +10,7 @@ import {
   watchCompetitionEvents,
   watchJudgeScores,
   watchOwnSeminarAttendance,
+  watchOwnSeminarRegistrations,
   watchParticipantResponses,
   watchParticipants,
   watchSeminarQuestionAttempts,
@@ -45,6 +46,15 @@ export default function SeminarLivePage() {
       programme: "",
       className: "",
     });
+  const [ownRegistrations, setOwnRegistrations] = useState<
+      import("../firebase/seminarCompetition").SeminarAttendance[]
+    >([]),
+    [challengeStarted, setChallengeStarted] = useState(false),
+    [challengeIndex, setChallengeIndex] = useState(0),
+    [questionSecondsLeft, setQuestionSecondsLeft] = useState(0),
+    [eventSecondsLeft, setEventSecondsLeft] = useState(0),
+    [challengeBusy, setChallengeBusy] = useState(false);
+  const challengeSubmissionLock = useRef(false);
   const profile = (userProfile || {}) as Record<string, unknown>;
   const attendeeName = String(
     profile.fullName || currentUser?.email || "Seminar participant",
@@ -76,21 +86,23 @@ export default function SeminarLivePage() {
       selectedSession,
       currentUser.uid,
       (record) => {
-        if (record?.status === "confirmed")
-          setMessage(
-            "Attendance confirmed by the attendance officer. You may now use the Participants page.",
-          );
-        else if (record?.status === "rejected")
-          setMessage(
-            "Attendance was not confirmed. Please contact the attendance officer.",
-          );
-        else if (record?.status === "pending")
-          setMessage(
-            "Attendance captured and sent to the attendance officer for confirmation.",
-          );
+        if (record)
+          setMessage("Registration and attendance recorded. You may start immediately.");
       },
     );
   }, [currentUser, selectedSession, seminarId]);
+  useEffect(() => {
+    if (!currentUser || !sessions.length) {
+      setOwnRegistrations([]);
+      return;
+    }
+    return watchOwnSeminarRegistrations(
+      seminarId,
+      sessions.map((session) => session.id),
+      currentUser.uid,
+      setOwnRegistrations,
+    );
+  }, [currentUser, seminarId, sessions]);
   useEffect(() => {
     const liveEvents = events.filter((event) => event.status === "live");
     if (!liveEvents.some((event) => event.id === selectedEvent))
@@ -159,6 +171,81 @@ export default function SeminarLivePage() {
         .sort((a, b) => (b.official ?? -1) - (a.official ?? -1)),
     [events, scores, teams],
   );
+  const sortedQuestions = useMemo(
+    () => [...questions].sort((a, b) => (a.order || 0) - (b.order || 0)),
+    [questions],
+  );
+  const currentQuestion = sortedQuestions[challengeIndex];
+  const submitChallenge = useCallback(
+    async (reason?: string) => {
+      if (!challengeStarted || challengeSubmissionLock.current) return;
+      challengeSubmissionLock.current = true;
+      setChallengeBusy(true);
+      try {
+        const attempt = await submitSeminarAnswers(
+          seminarId,
+          selectedEvent,
+          answers,
+        );
+        setMessage(
+          `${reason ? `${reason} ` : ""}${attempt.pendingSubjective ? `MCQ score: ${attempt.score}/${attempt.maximum}. Written responses are awaiting review.` : `Challenge submitted: ${attempt.score}/${attempt.maximum}.`}`,
+        );
+        setChallengeStarted(false);
+        if (document.fullscreenElement) await document.exitFullscreen();
+      } catch (error) {
+        setMessage(
+          error instanceof Error ? error.message : "Challenge could not be submitted.",
+        );
+      } finally {
+        challengeSubmissionLock.current = false;
+        setChallengeBusy(false);
+      }
+    },
+    [answers, challengeStarted, selectedEvent, seminarId],
+  );
+  useEffect(() => {
+    if (challengeStarted && currentQuestion)
+      setQuestionSecondsLeft(currentQuestion.durationSeconds || 60);
+  }, [challengeIndex, challengeStarted, currentQuestion?.id]);
+  useEffect(() => {
+    if (!challengeStarted || !currentQuestion) return;
+    const timer = window.setInterval(() => {
+      setQuestionSecondsLeft((value) => {
+        if (value > 1) return value - 1;
+        if (challengeIndex < sortedQuestions.length - 1)
+          setChallengeIndex((index) => index + 1);
+        else void submitChallenge("Question time expired.");
+        return 0;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [challengeIndex, challengeStarted, currentQuestion, sortedQuestions.length, submitChallenge]);
+  useEffect(() => {
+    if (!challengeStarted) return;
+    const timer = window.setInterval(() => {
+      setEventSecondsLeft((value) => {
+        if (value > 1) return value - 1;
+        void submitChallenge("The whole event time expired.");
+        return 0;
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [challengeStarted, submitChallenge]);
+  useEffect(() => {
+    if (!challengeStarted) return;
+    const enforce = () => {
+      if (document.hidden || !document.fullscreenElement)
+        void submitChallenge(
+          "The challenge ended because the page was hidden or full-screen mode was exited.",
+        );
+    };
+    document.addEventListener("visibilitychange", enforce);
+    document.addEventListener("fullscreenchange", enforce);
+    return () => {
+      document.removeEventListener("visibilitychange", enforce);
+      document.removeEventListener("fullscreenchange", enforce);
+    };
+  }, [challengeStarted, submitChallenge]);
   return (
     <PublicPageShell>
       <section className="bg-gradient-to-br from-slate-950 to-blue-800 px-5 py-14 text-white">
@@ -180,7 +267,8 @@ export default function SeminarLivePage() {
           </Link>
         </div>
       </section>
-      <div className="mx-auto max-w-6xl space-y-8 px-5 py-8">
+      <div className="mx-auto flex max-w-6xl flex-col space-y-8 px-5 py-8">
+        {ownRegistrations.length === 0 && (
         <section className="rounded-2xl border bg-white p-6 shadow-sm">
           <h2 className="text-xl font-black">Register and record attendance</h2>
           {!currentUser ? (
@@ -260,9 +348,7 @@ export default function SeminarLivePage() {
                     attendeeEmail: currentUser.email || "",
                     ...details,
                   });
-                  setMessage(
-                    "Attendance captured and sent to the attendance officer for confirmation.",
-                  );
+                  setMessage("Registration and attendance recorded. You may start immediately.");
                 }}
               >
                 Register attendance
@@ -275,6 +361,7 @@ export default function SeminarLivePage() {
             </p>
           )}
         </section>
+        )}
         <section className="rounded-2xl border bg-white p-6 shadow-sm">
           <h2 className="text-xl font-black">Public question challenge</h2>
           <p className="mt-1 text-sm text-slate-600">
@@ -282,12 +369,13 @@ export default function SeminarLivePage() {
             and engagement. These scores never affect the official team
             competition.
           </p>
-          <select
+          {!challengeStarted && <select
             className="mt-4 w-full rounded-xl border p-3"
             value={selectedEvent}
             onChange={(event) => {
               setSelectedEvent(event.target.value);
               setAnswers({});
+              setChallengeIndex(0);
             }}
           >
             <option value="">Select live event</option>
@@ -298,7 +386,7 @@ export default function SeminarLivePage() {
                   {event.title}
                 </option>
               ))}
-          </select>
+          </select>}
           {!currentUser && (
             <p className="mt-3 text-sm">
               Please{" "}
@@ -311,73 +399,69 @@ export default function SeminarLivePage() {
               to attempt the public challenge.
             </p>
           )}
-          {currentUser && questions.length > 0 && (
-            <form
-              className="mt-4 space-y-4"
-              onSubmit={async (event) => {
-                event.preventDefault();
-                const attempt = await submitSeminarAnswers(
-                  seminarId,
-                  selectedEvent,
-                  answers,
-                );
-                setMessage(
-                  attempt.pendingSubjective
-                    ? `MCQ score: ${attempt.score}/${attempt.maximum}. Written responses are awaiting review.`
-                    : `Challenge submitted: ${attempt.score}/${attempt.maximum}.`,
-                );
-              }}
-            >
-              {questions.map((question, index) => (
-                <div
-                  key={question.id}
-                  className="rounded-xl border bg-slate-50 p-4"
-                >
-                  <p className="font-black">
-                    {index + 1}. {question.prompt}{" "}
-                    <span className="text-sm text-slate-500">
-                      ({question.marks} marks)
-                    </span>
-                  </p>
-                  {question.type === "mcq" ? (
-                    <div className="mt-3 space-y-2">
-                      {question.options.map((option) => (
-                        <label key={option} className="flex gap-2">
-                          <input
-                            required
-                            name={question.id}
-                            type="radio"
-                            value={option}
-                            checked={answers[question.id] === option}
-                            onChange={(event) =>
-                              setAnswers({
-                                ...answers,
-                                [question.id]: event.target.value,
-                              })
-                            }
-                          />
-                          <span>{option}</span>
-                        </label>
-                      ))}
-                    </div>
-                  ) : (
-                    <textarea
-                      required
-                      className="mt-3 min-h-28 w-full rounded-xl border bg-white p-3"
-                      value={answers[question.id] || ""}
-                      onChange={(event) =>
-                        setAnswers({
-                          ...answers,
-                          [question.id]: event.target.value,
-                        })
-                      }
-                      placeholder="Enter your answer"
-                    />
-                  )}
+          {currentUser && !challengeStarted && questions.length > 0 && (
+            <div className="mt-4">
+              <p className="mb-3 text-sm text-slate-600">
+                Full-screen mode is required. Changing tabs, hiding the page or exiting full screen submits the attempt.
+              </p>
+              <Button
+                disabled={ownRegistrations.length === 0}
+                onClick={async () => {
+                  if (!ownRegistrations.length) {
+                    setMessage("Register your contact and attendance details before starting.");
+                    return;
+                  }
+                  try {
+                    await document.documentElement.requestFullscreen();
+                    setAnswers({});
+                    setChallengeIndex(0);
+                    setEventSecondsLeft(
+                      events.find((item) => item.id === selectedEvent)?.durationSeconds ||
+                        sortedQuestions.reduce(
+                          (sum, item) => sum + (item.durationSeconds || 60),
+                          0,
+                        ),
+                    );
+                    setChallengeStarted(true);
+                    setMessage("");
+                  } catch {
+                    setMessage("Full-screen permission is required before the challenge can begin.");
+                  }
+                }}
+              >
+                Begin full-screen challenge
+              </Button>
+            </div>
+          )}
+          {challengeStarted && currentQuestion && (
+            <div className="mt-4 min-h-[70vh] rounded-xl border bg-slate-50 p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <b>Question {challengeIndex + 1} of {sortedQuestions.length}</b>
+                <b className={questionSecondsLeft <= 10 ? "text-red-700" : "text-blue-800"}>{questionSecondsLeft}s</b>
+                <b>Event {Math.floor(eventSecondsLeft / 60)}:{String(eventSecondsLeft % 60).padStart(2, "0")}</b>
+              </div>
+              <h3 className="mt-8 text-xl font-black">{currentQuestion.prompt} <span className="text-sm text-slate-500">({currentQuestion.marks} marks)</span></h3>
+              {currentQuestion.type === "mcq" ? (
+                <div className="mt-4 space-y-3">
+                  {currentQuestion.options.map((option) => (
+                    <label key={option} className="flex gap-3 rounded-xl bg-white p-4">
+                      <input type="radio" name={currentQuestion.id} value={option} checked={answers[currentQuestion.id] === option} onChange={(event) => setAnswers({ ...answers, [currentQuestion.id]: event.target.value })} />
+                      <span>{option}</span>
+                    </label>
+                  ))}
                 </div>
-              ))}
-              <Button type="submit">Submit public challenge</Button>
-            </form>
+              ) : (
+                <textarea className="mt-4 min-h-48 w-full rounded-xl border bg-white p-4" value={answers[currentQuestion.id] || ""} onChange={(event) => setAnswers({ ...answers, [currentQuestion.id]: event.target.value })} placeholder="Enter your answer" />
+              )}
+              <div className="mt-8 flex justify-between gap-3">
+                <Button variant="outline" disabled={challengeIndex === 0} onClick={() => setChallengeIndex((index) => Math.max(0, index - 1))}>Back</Button>
+                {challengeIndex < sortedQuestions.length - 1 ? (
+                  <Button onClick={() => setChallengeIndex((index) => index + 1)}>Next</Button>
+                ) : (
+                  <Button loading={challengeBusy} onClick={() => void submitChallenge()}>Submit public challenge</Button>
+                )}
+              </div>
+            </div>
           )}
         </section>
         <section>
@@ -463,7 +547,7 @@ export default function SeminarLivePage() {
             )}
           </div>
         </section>
-        <section>
+        <section className="order-first">
           <h2 className="text-2xl font-black">Official leaderboard</h2>
           <div className="mt-4 space-y-4">
             {board.map((row, index) => (

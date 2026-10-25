@@ -154,9 +154,13 @@ test("public seminar page supports verified attendance and official team results
   assert.match(live, /Register attendance/);
   for (const field of ["phoneNumber", "programme", "className"])
     assert.match(live, new RegExp(field));
-  assert.match(live, /Attendance confirmed by the attendance officer/);
+  assert.match(live, /Registration and attendance recorded/);
+  assert.match(live, /ownRegistrations\.length === 0/);
   assert.match(live, /Public question leaderboard/);
   assert.match(live, /Submit public challenge/);
+  assert.match(live, /Begin full-screen challenge/);
+  assert.match(live, /visibilitychange/);
+  assert.match(live, /The whole event time expired/);
   assert.match(functions, /getPublicSeminarQuestions/);
   assert.match(functions, /submitSeminarAudienceAnswers/);
   assert.match(functions, /markSeminarAudienceAttempt/);
@@ -255,11 +259,16 @@ test("students can submit timed team answers and judges produce transparent offi
   assert.match(participants, /Submit team answers/);
   assert.match(participants, /submitParticipantAnswers/);
   assert.match(participants, /validateParticipantAccess/);
-  assert.match(participants, /Confirm attendance and team access/);
+  assert.match(participants, /Confirm registration and team access/);
   assert.match(participants, /Begin timed event/);
   assert.match(functions, /export const submitSeminarParticipantAnswers/);
   assert.match(functions, /export const validateSeminarParticipantAccess/);
-  assert.match(functions, /attendance must be confirmed before you can begin/);
+  assert.match(functions, /Register your contact and attendance details before beginning/);
+  assert.match(functions, /export const grantSeminarParticipantExtraAttempt/);
+  assert.match(functions, /export const grantSeminarAudienceExtraAttempt/);
+  assert.match(manager, /Grant extra attempt/);
+  assert.match(manager, /Grant extra challenge attempt/);
+  assert.match(participants, /Immediate MCQ feedback/);
   assert.match(functions, /private access code is incorrect/);
   assert.match(functions, /teamSnapshot/);
   assert.match(manager, /Private team access code/);

@@ -1,8 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.updateTenantProfile = exports.createTenant = exports.bootstrapTenantWorkspace = exports.completeModuleLearning = exports.aiMarkEssayAttempt = exports.completeLessonLearning = exports.getLessonModuleProgress = exports.submitQuizAttempt = exports.getStudentPostQuizDestination = exports.requestStudentQuizReattempt = exports.grantStudentLearningProgressionOverride = exports.permanentlyDeleteQuizTrusted = exports.permanentlyDeleteQuestionTrusted = exports.createAiExaminationQuestionsTrusted = exports.grantStudentQuizReattempt = exports.getStudentQuizAttemptUsage = exports.getTutorMarketplaceAnalytics = exports.reconcileTutorMarketplaceRevenue = exports.getStudentAssessmentAttemptReview = exports.getTutorAssessmentAttempt = exports.saveTutorAssessmentMarking = exports.getTutorAssessmentAttempts = exports.getTutorQuizAnalytics = exports.getLessonResourceAccessUrl = exports.reviewMarketplaceSellerVerification = exports.upsertMarketplaceCoupon = exports.validateMarketplaceCoupon = exports.upsertMarketplacePromotion = exports.moderateMarketplaceReview = exports.voteMarketplaceReview = exports.submitMarketplaceReview = exports.cancelTutorSubscriptionAtPeriodEnd = exports.refreshTutorSubscriptionLifecycle = exports.requestCommerceRefund = exports.reconcileCommercePayment = exports.flutterwaveCommerceWebhook = exports.createMarketplaceCartCheckout = exports.createCommerceCheckout = exports.upsertFinanceCommissionRule = exports.completeFinanceWithdrawal = exports.reviewFinanceWithdrawal = exports.requestFinanceWithdrawal = exports.distributeFinanceRevenue = exports.createFinanceWallet = exports.flutterwaveWebhook = exports.createDonationCheckout = exports.medicalElitesAi = exports.removeTutorFromInstitution = exports.setInstitutionTutorAccess = exports.getInstitutionTutorMemberships = void 0;
-exports.reserveStorageUpload = exports.onStorageObjectDeleted = exports.onStorageObjectFinalized = exports.getStudentAssessmentPackage = exports.getPublishedModuleLessonsV2 = exports.getTutorRegistrationLinkStudents = exports.claimRegistrationLinkTrusted = exports.releaseTutorSharedContentAttempt = exports.markTutorSharedContentAttempt = exports.aiMarkTutorSharedContentAttempt = exports.getTutorContentCampaigns = exports.getTutorSharedContentResult = exports.submitTutorSharedContentAttempt = exports.captureTutorLeadAndOpenContent = exports.getTutorContentShareLink = exports.createTutorContentShareLink = exports.markSeminarAudienceAttempt = exports.aiMarkSeminarAudienceAttempt = exports.submitSeminarAudienceAnswers = exports.submitSeminarParticipantAnswers = exports.validateSeminarParticipantAccess = exports.verifySeminarAttendance = exports.getPublicSeminarQuestions = exports.searchPublicSeminars = exports.revokeSeminarCommitteeMember = exports.authoriseSeminarCommitteeMember = exports.findSeminarCommitteeCandidate = exports.getPublicRegistrationLinkTrusted = exports.listSubscriptionPlansTrusted = exports.getPlatformOverviewSnapshot = exports.notifyStudentsWhenAssignmentPublished = exports.notifyExaminationSubmissionWorkflow = exports.notifyStudentsWhenExaminationPublished = exports.notifyStudentsWhenAssessmentPublished = exports.notifyStudentsWhenLessonPublished = exports.getPublicCourseCatalogueSnapshotV2 = exports.getPublishedCourseModulesV2 = exports.getTutorEnrollmentCourseUnits = exports.resolveTenantWorkspaceTrusted = exports.updateOwnStudentProfile = exports.updateOwnTutorProfile = exports.synchronizeStudentIdentity = exports.getStudentLearningOverview = exports.getPublicCourseCatalogueSnapshot = exports.refreshMarketplaceLearningAccess = exports.updateTenantSubscriptionStatus = exports.assignTenantSubscription = exports.saveSubscriptionPlan = exports.assignTenantOwner = exports.updateTenantStatus = void 0;
-exports.getLiveClassRoster = exports.updateLiveClassPresence = exports.updateOpenLiveClassPresence = exports.joinOpenLiveClass = exports.getOpenLiveClass = exports.joinLiveClass = exports.manageLiveClass = exports.getLiveClassSession = exports.listLiveClasses = exports.saveLiveClass = exports.decideMarketplaceProductApproval = exports.reviewMarketplaceCourseUnitForApproval = exports.cancelStorageUploadReservation = void 0;
+exports.onStorageObjectFinalized = exports.getStudentAssessmentPackage = exports.getPublishedModuleLessonsV2 = exports.getTutorRegistrationLinkStudents = exports.claimRegistrationLinkTrusted = exports.releaseTutorSharedContentAttempt = exports.markTutorSharedContentAttempt = exports.aiMarkTutorSharedContentAttempt = exports.getTutorContentCampaigns = exports.getTutorSharedContentResult = exports.submitTutorSharedContentAttempt = exports.captureTutorLeadAndOpenContent = exports.getTutorContentShareLink = exports.createTutorContentShareLink = exports.markSeminarAudienceAttempt = exports.aiMarkSeminarAudienceAttempt = exports.grantSeminarAudienceExtraAttempt = exports.submitSeminarAudienceAnswers = exports.grantSeminarParticipantExtraAttempt = exports.submitSeminarParticipantAnswers = exports.validateSeminarParticipantAccess = exports.verifySeminarAttendance = exports.getPublicSeminarQuestions = exports.searchPublicSeminars = exports.revokeSeminarCommitteeMember = exports.authoriseSeminarCommitteeMember = exports.findSeminarCommitteeCandidate = exports.getPublicRegistrationLinkTrusted = exports.listSubscriptionPlansTrusted = exports.getPlatformOverviewSnapshot = exports.notifyStudentsWhenAssignmentPublished = exports.notifyExaminationSubmissionWorkflow = exports.notifyStudentsWhenExaminationPublished = exports.notifyStudentsWhenAssessmentPublished = exports.notifyStudentsWhenLessonPublished = exports.getPublicCourseCatalogueSnapshotV2 = exports.getPublishedCourseModulesV2 = exports.getTutorEnrollmentCourseUnits = exports.resolveTenantWorkspaceTrusted = exports.updateOwnStudentProfile = exports.updateOwnTutorProfile = exports.synchronizeStudentIdentity = exports.getStudentLearningOverview = exports.getPublicCourseCatalogueSnapshot = exports.refreshMarketplaceLearningAccess = exports.updateTenantSubscriptionStatus = exports.assignTenantSubscription = exports.saveSubscriptionPlan = exports.assignTenantOwner = exports.updateTenantStatus = void 0;
+exports.getLiveClassRoster = exports.updateLiveClassPresence = exports.updateOpenLiveClassPresence = exports.joinOpenLiveClass = exports.getOpenLiveClass = exports.joinLiveClass = exports.manageLiveClass = exports.getLiveClassSession = exports.listLiveClasses = exports.saveLiveClass = exports.decideMarketplaceProductApproval = exports.reviewMarketplaceCourseUnitForApproval = exports.cancelStorageUploadReservation = exports.reserveStorageUpload = exports.onStorageObjectDeleted = void 0;
 const app_1 = require("firebase-admin/app");
 const auth_1 = require("firebase-admin/auth");
 const storage_1 = require("firebase-admin/storage");
@@ -5025,9 +5025,9 @@ exports.validateSeminarParticipantAccess = (0, https_1.onCall)({ region: "us-cen
     ]);
     if (!event.exists || financeText(event.get("seminarId"), 180) !== seminarId || event.get("status") !== "live")
         throw new https_1.HttpsError("failed-precondition", "Participant questions are not currently open.");
-    const confirmed = attendanceSnapshot.docs.some((item) => financeText(item.get("seminarId"), 180) === seminarId && item.get("status") === "confirmed");
-    if (!confirmed)
-        throw new https_1.HttpsError("permission-denied", "Your attendance must be confirmed before you can begin participant questions.");
+    const registered = attendanceSnapshot.docs.some((item) => financeText(item.get("seminarId"), 180) === seminarId);
+    if (!registered)
+        throw new https_1.HttpsError("permission-denied", "Register your contact and attendance details before beginning participant questions.");
     const suppliedCodeHash = (0, node_crypto_1.createHash)("sha256").update(accessCode).digest("hex");
     if (!team.exists || financeText(team.get("seminarId"), 180) !== seminarId || financeText(team.get("eventId"), 180) !== eventId || !financeText(team.get("accessCodeHash"), 128) || financeText(team.get("accessCodeHash"), 128) !== suppliedCodeHash)
         throw new https_1.HttpsError("permission-denied", "The selected team or private access code is incorrect.");
@@ -5057,9 +5057,9 @@ exports.submitSeminarParticipantAnswers = (0, https_1.onCall)({ region: "us-cent
     ]);
     if (!event.exists || financeText(event.get("seminarId"), 180) !== seminarId || event.get("status") !== "live")
         throw new https_1.HttpsError("failed-precondition", "Participant questions are not currently open.");
-    const confirmed = attendanceSnapshot.docs.some((item) => financeText(item.get("seminarId"), 180) === seminarId && item.get("status") === "confirmed");
-    if (!confirmed)
-        throw new https_1.HttpsError("permission-denied", "Your attendance must be confirmed before you can submit participant answers.");
+    const registered = attendanceSnapshot.docs.some((item) => financeText(item.get("seminarId"), 180) === seminarId);
+    if (!registered)
+        throw new https_1.HttpsError("permission-denied", "Register your contact and attendance details before submitting participant answers.");
     const questions = questionSnapshot.docs.filter((item) => financeText(item.get("eventId"), 180) === eventId);
     if (!questions.length)
         throw new https_1.HttpsError("failed-precondition", "No questions are available for this event.");
@@ -5074,6 +5074,7 @@ exports.submitSeminarParticipantAnswers = (0, https_1.onCall)({ region: "us-cent
     const programme = financeText(profile.get("programmeTitle"), 240);
     const className = financeText(profile.get("className") ?? profile.get("yearOfStudy") ?? profile.get("academicYear"), 160);
     const cleanAnswers = {};
+    const mcqFeedback = [];
     let theoryScore = 0;
     let theoryMaximum = 0;
     const batch = db.batch();
@@ -5083,16 +5084,47 @@ exports.submitSeminarParticipantAnswers = (0, https_1.onCall)({ region: "us-cent
         if (financeText(question.get("type"), 40) === "mcq") {
             const marks = Math.max(0, Number(question.get("marks")) || 0);
             theoryMaximum += marks;
-            if (response && response === financeText(question.get("correctOption"), 1000))
+            const correctOption = financeText(question.get("correctOption"), 1000);
+            const correct = Boolean(response && response === correctOption);
+            if (correct)
                 theoryScore += marks;
+            mcqFeedback.push({ questionId: question.id, prompt: financeText(question.get("prompt"), 12000), response, correct, correctOption, marksAwarded: correct ? marks : 0, maximum: marks });
         }
         batch.set(db.collection("seminarParticipantResponses").doc(`${seminarId}_${participantId}_${question.id}`), { seminarId, eventId, participantId, participantName, department, programme, className, questionId: question.id, questionPrompt: financeText(question.get("prompt"), 12000), response, submittedByUid: request.auth.uid, submittedByEmail: signedInEmail, updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
     }
     const theoryWeightedScore = theoryMaximum > 0 ? Math.round((theoryScore / theoryMaximum) * 3500) / 100 : 0;
+    const submissionRef = db.collection("seminarParticipantSubmissions").doc(`${seminarId}_${eventId}_${participantId}`);
+    const allowanceRef = db.collection("seminarParticipantAttemptAllowances").doc(`${seminarId}_${eventId}_${participantId}`);
+    const [previousSubmission, allowance] = await Promise.all([submissionRef.get(), allowanceRef.get()]);
+    const attemptsUsed = Math.max(0, Number(previousSubmission.get("attemptsUsed")) || 0);
+    const extraAttempts = Math.max(0, Number(allowance.get("extraAttempts")) || 0);
+    if (attemptsUsed >= 1 + extraAttempts)
+        throw new https_1.HttpsError("failed-precondition", "This team has already submitted. Ask the event owner or Departmental Track Coordinator to grant an extra attempt.");
     batch.set(team.ref, { theoryScore, theoryMaximum, theoryWeightedScore, updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
-    batch.set(db.collection("seminarParticipantSubmissions").doc(`${seminarId}_${eventId}_${participantId}`), { seminarId, eventId, userId: request.auth.uid, participantId, participantName, department, programme, className, answers: cleanAnswers, theoryScore, theoryMaximum, theoryWeightedScore, submittedAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
+    batch.set(submissionRef, { seminarId, eventId, userId: request.auth.uid, participantId, participantName, department, programme, className, answers: cleanAnswers, theoryScore, theoryMaximum, theoryWeightedScore, attemptsUsed: attemptsUsed + 1, submittedAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
     await batch.commit();
-    return { responseCount: questions.length };
+    return { responseCount: questions.length, theoryScore: theoryWeightedScore, theoryMaximum: 35, mcqFeedback };
+});
+/** Grants one controlled replacement attempt after an accidental exit or premature submission. */
+exports.grantSeminarParticipantExtraAttempt = (0, https_1.onCall)({ region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false }, async (request) => {
+    if (!request.auth)
+        throw new https_1.HttpsError("unauthenticated", "Please sign in.");
+    const input = (request.data ?? {});
+    const seminarId = financeText(input.seminarId, 180), eventId = financeText(input.eventId, 180), participantId = financeText(input.participantId, 180);
+    if (!seminarId || !eventId || !participantId)
+        throw new https_1.HttpsError("invalid-argument", "Choose a seminar event and team.");
+    const [profile, seminar, membership, team] = await Promise.all([
+        db.collection("users").doc(request.auth.uid).get(), db.collection("seminars").doc(seminarId).get(),
+        db.collection("seminarCommittee").doc(`${seminarId}_${request.auth.uid}`).get(), db.collection("seminarParticipants").doc(participantId).get(),
+    ]);
+    const authorised = profile.get("role") === "admin" || seminar.get("ownerUid") === request.auth.uid || (membership.get("active") === true && membership.get("role") === "Departmental Track Coordinator");
+    if (!authorised)
+        throw new https_1.HttpsError("permission-denied", "Only the event owner or Departmental Track Coordinator can grant another attempt.");
+    if (!team.exists || financeText(team.get("seminarId"), 180) !== seminarId || financeText(team.get("eventId"), 180) !== eventId)
+        throw new https_1.HttpsError("not-found", "The selected team was not found in this event.");
+    const ref = db.collection("seminarParticipantAttemptAllowances").doc(`${seminarId}_${eventId}_${participantId}`);
+    await ref.set({ seminarId, eventId, participantId, extraAttempts: firestore_1.FieldValue.increment(1), grantedByUid: request.auth.uid, grantedAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
+    return { ok: true };
 });
 /** Stores a trusted audience attempt and automatically marks only objective items. */
 exports.submitSeminarAudienceAnswers = (0, https_1.onCall)({ region: "us-central1", timeoutSeconds: 60, memory: "256MiB", enforceAppCheck: false }, async (request) => {
@@ -5104,12 +5136,13 @@ exports.submitSeminarAudienceAnswers = (0, https_1.onCall)({ region: "us-central
     const answers = input.answers && typeof input.answers === "object" ? input.answers : {};
     if (!seminarId || !eventId)
         throw new https_1.HttpsError("invalid-argument", "Choose a seminar event.");
-    const seminar = await db.collection("seminars").doc(seminarId).get();
+    const [seminar, seminarEvent, attendanceSnapshot] = await Promise.all([db.collection("seminars").doc(seminarId).get(), db.collection("seminarEvents").doc(eventId).get(), db.collection("seminarAttendance").where("userId", "==", request.auth.uid).get()]);
     if (!seminar.exists)
         throw new https_1.HttpsError("not-found", "This seminar is not available.");
-    const seminarEvent = await db.collection("seminarEvents").doc(eventId).get();
     if (!seminarEvent.exists || financeText(seminarEvent.get("seminarId"), 180) !== seminarId || seminarEvent.get("status") !== "live")
         throw new https_1.HttpsError("failed-precondition", "This event's questions are not currently open.");
+    if (!attendanceSnapshot.docs.some(item => financeText(item.get("seminarId"), 180) === seminarId))
+        throw new https_1.HttpsError("permission-denied", "Register your contact and attendance details before starting the public challenge.");
     const questionSnapshot = await db.collection("seminarQuestions").where("seminarId", "==", seminarId).get();
     const questions = questionSnapshot.docs.filter(item => financeText(item.get("eventId"), 180) === eventId);
     if (questions.length === 0)
@@ -5136,9 +5169,34 @@ exports.submitSeminarAudienceAnswers = (0, https_1.onCall)({ region: "us-central
     const attemptId = `${seminarId}_${eventId}_${request.auth.uid}`;
     const reference = db.collection("seminarQuestionAttempts").doc(attemptId);
     const leaderboardRef = db.collection("seminarAudienceLeaderboard").doc(attemptId);
-    const payload = { seminarId, eventId, userId: request.auth.uid, participantName, department, answers: cleanAnswers, score, maximum, pendingSubjective, status: pendingSubjective ? "awaiting-review" : "marked", submittedAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() };
+    const allowanceRef = db.collection("seminarAudienceAttemptAllowances").doc(attemptId);
+    const [previousAttempt, allowance] = await Promise.all([reference.get(), allowanceRef.get()]);
+    const attemptsUsed = Math.max(0, Number(previousAttempt.get("attemptsUsed")) || 0);
+    const extraAttempts = Math.max(0, Number(allowance.get("extraAttempts")) || 0);
+    if (attemptsUsed >= 1 + extraAttempts)
+        throw new https_1.HttpsError("failed-precondition", "You have already submitted this challenge. Ask the event owner or Departmental Track Coordinator to grant an extra attempt.");
+    const payload = { seminarId, eventId, userId: request.auth.uid, participantName, department, answers: cleanAnswers, score, maximum, pendingSubjective, status: pendingSubjective ? "awaiting-review" : "marked", attemptsUsed: attemptsUsed + 1, submittedAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() };
     await Promise.all([reference.set(payload, { merge: true }), leaderboardRef.set({ seminarId, eventId, userId: request.auth.uid, participantName, department, score, maximum, pendingSubjective, updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true })]);
     return { attempt: { id: reference.id, ...payload, submittedAt: null, updatedAt: null } };
+});
+/** Grants an audience member one replacement challenge attempt. */
+exports.grantSeminarAudienceExtraAttempt = (0, https_1.onCall)({ region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false }, async (request) => {
+    if (!request.auth)
+        throw new https_1.HttpsError("unauthenticated", "Please sign in.");
+    const input = (request.data ?? {});
+    const seminarId = financeText(input.seminarId, 180), eventId = financeText(input.eventId, 180), userId = financeText(input.userId, 180);
+    if (!seminarId || !eventId || !userId)
+        throw new https_1.HttpsError("invalid-argument", "Choose an audience submission.");
+    const [profile, seminar, membership] = await Promise.all([db.collection("users").doc(request.auth.uid).get(), db.collection("seminars").doc(seminarId).get(), db.collection("seminarCommittee").doc(`${seminarId}_${request.auth.uid}`).get()]);
+    const authorised = profile.get("role") === "admin" || seminar.get("ownerUid") === request.auth.uid || (membership.get("active") === true && membership.get("role") === "Departmental Track Coordinator");
+    if (!authorised)
+        throw new https_1.HttpsError("permission-denied", "Only the event owner or Departmental Track Coordinator can grant another attempt.");
+    const attemptId = `${seminarId}_${eventId}_${userId}`;
+    const attempt = await db.collection("seminarQuestionAttempts").doc(attemptId).get();
+    if (!attempt.exists)
+        throw new https_1.HttpsError("not-found", "The audience submission was not found.");
+    await db.collection("seminarAudienceAttemptAllowances").doc(attemptId).set({ seminarId, eventId, userId, extraAttempts: firestore_1.FieldValue.increment(1), grantedByUid: request.auth.uid, grantedAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
+    return { ok: true };
 });
 /** Creates a reviewable AI draft for a seminar audience attempt; it never publishes an official score. */
 exports.aiMarkSeminarAudienceAttempt = (0, https_1.onCall)({ region: "us-central1", timeoutSeconds: 540, memory: "1GiB", secrets: [OPENAI_API_KEY], enforceAppCheck: false }, async (request) => {
