@@ -4,10 +4,15 @@ import TutorLayout from "../components/layout/TutorLayout";
 import Card from "../components/ui/Card";
 import Button from "../components/ui/Button";
 import useAuth from "../hooks/useAuth";
-import { watchCommittee, type CommitteeMember } from "../firebase/seminars";
+import {
+  watchCommittee,
+  watchSeminar,
+  type CommitteeMember,
+} from "../firebase/seminars";
 import {
   releaseCompetitionEventResults,
   saveJudgeScore,
+  updateCompetitionEventStatus,
   watchCompetitionEvents,
   watchJudgeScores,
   watchParticipants,
@@ -23,7 +28,8 @@ export default function SeminarJudgesPage() {
   const [events, setEvents] = useState<CompetitionEvent[]>([]),
     [teams, setTeams] = useState<Participant[]>([]),
     [scores, setScores] = useState<JudgeScore[]>([]),
-    [committee, setCommittee] = useState<CommitteeMember[]>([]);
+    [committee, setCommittee] = useState<CommitteeMember[]>([]),
+    [ownerUid, setOwnerUid] = useState("");
   const [eventId, setEventId] = useState(""),
     [teamId, setTeamId] = useState(""),
     [values, setValues] = useState<
@@ -40,10 +46,20 @@ export default function SeminarJudgesPage() {
     ];
     return () => stops.forEach((stop) => stop());
   }, [seminarId]);
+  useEffect(
+    () =>
+      watchSeminar(
+        seminarId,
+        (seminar) => setOwnerUid(seminar?.ownerUid || ""),
+        () => setOwnerUid(""),
+      ),
+    [seminarId],
+  );
   const membership = committee.find(
     (member) => member.uid === currentUser?.uid && member.active,
   );
   const authorised =
+    ownerUid === currentUser?.uid ||
     membership?.role === "Judge" ||
     membership?.role === "Competition and Assessment Coordinator" ||
     (userProfile as Record<string, unknown> | null)?.role === "admin";
@@ -64,8 +80,8 @@ export default function SeminarJudgesPage() {
       >
         <Card>
           <p className="font-bold text-red-700">
-            Access requires an active Judge or Competition and Assessment
-            Coordinator assignment.
+            Access requires event ownership or an active Judge or Competition
+            and Assessment Coordinator assignment.
           </p>
           <Link
             className="mt-4 inline-flex font-bold text-blue-700"
@@ -101,6 +117,57 @@ export default function SeminarJudgesPage() {
         </p>
       )}
       <div className="grid gap-6 xl:grid-cols-2">
+        <Card>
+          <h2 className="text-xl font-black">Event control</h2>
+          <p className="mt-1 text-sm text-slate-600">
+            Starting an event opens it to teams and the public audience. Stopping it returns it to draft; completing it closes all new attempts.
+          </p>
+          <div className="mt-4 space-y-3">
+            {events.map((item) => (
+              <div key={item.id} className="rounded-xl border p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <b>{item.title}</b>
+                    <p className="text-sm font-semibold capitalize text-slate-500">
+                      Status: {item.status === "closed" ? "completed" : item.status}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      disabled={item.status === "live"}
+                      onClick={async () => {
+                        await updateCompetitionEventStatus(item.id, "live");
+                        setMessage(`${item.title} started and is now available to participants and the audience.`);
+                      }}
+                    >
+                      Start event
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={item.status !== "live"}
+                      onClick={async () => {
+                        await updateCompetitionEventStatus(item.id, "draft");
+                        setMessage(`${item.title} stopped. New attempts are unavailable until it is restarted.`);
+                      }}
+                    >
+                      Stop event
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={item.status === "closed"}
+                      onClick={async () => {
+                        await updateCompetitionEventStatus(item.id, "closed");
+                        setMessage(`${item.title} marked as completed.`);
+                      }}
+                    >
+                      Mark completed
+                    </Button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
         <Card>
           <h2 className="text-xl font-black">Judge score sheet</h2>
           <select

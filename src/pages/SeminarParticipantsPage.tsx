@@ -30,17 +30,6 @@ export default function SeminarParticipantsPage() {
     [accessVerified, setAccessVerified] = useState(false);
   const [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
-  const [mcqFeedback, setMcqFeedback] = useState<
-    Array<{
-      questionId: string;
-      prompt: string;
-      response: string;
-      correct: boolean;
-      correctOption: string;
-      marksAwarded: number;
-      maximum: number;
-    }>
-  >([]);
   const profile = (userProfile || {}) as Record<string, unknown>;
   const sortedQuestions = useMemo(
     () => [...questions].sort((a, b) => (a.order || 0) - (b.order || 0)),
@@ -95,7 +84,6 @@ export default function SeminarParticipantsPage() {
         setMessage(
           `${reason ? `${reason} ` : ""}${result.responseCount} team response${result.responseCount === 1 ? "" : "s"} captured. Theory score: ${result.theoryScore.toFixed(1)}/35.`,
         );
-        setMcqFeedback(result.mcqFeedback);
         setStarted(false);
         if (document.fullscreenElement) await document.exitFullscreen();
       } catch (error) {
@@ -334,27 +322,6 @@ export default function SeminarParticipantsPage() {
           <p className="rounded-xl bg-blue-50 p-4 font-semibold text-blue-900">
             {message}
           </p>
-        )}
-        {!started && mcqFeedback.length > 0 && (
-          <section className="rounded-2xl border bg-white p-5 shadow-sm">
-            <h2 className="text-xl font-black">Immediate MCQ feedback</h2>
-            <div className="mt-4 space-y-3">
-              {mcqFeedback.map((item) => (
-                <div
-                  key={item.questionId}
-                  className={`rounded-xl border p-4 ${item.correct ? "border-emerald-300 bg-emerald-50" : "border-red-300 bg-red-50"}`}
-                >
-                  <p className="font-bold">{item.prompt}</p>
-                  <p className="mt-1 text-sm">
-                    Team answer: {item.response || "No answer"} · {item.correct ? "Correct" : `Incorrect — correct answer: ${item.correctOption}`}
-                  </p>
-                  <p className="mt-1 text-sm font-bold">
-                    {item.marksAwarded}/{item.maximum} marks
-                  </p>
-                </div>
-              ))}
-            </div>
-          </section>
         )}
         {started && current && (
           <section className="min-h-[70vh] rounded-2xl border bg-white p-6 shadow-xl">

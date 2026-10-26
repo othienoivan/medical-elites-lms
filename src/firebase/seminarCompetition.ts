@@ -281,6 +281,19 @@ export async function addParticipant(
     createdAt: serverTimestamp(),
   });
 }
+export async function resetParticipantAccessCode(
+  participantId: string,
+  accessCode: string,
+) {
+  const normalized = accessCode.trim().toUpperCase();
+  if (normalized.length < 6)
+    throw new Error("The replacement access code must contain at least 6 characters.");
+  const call = httpsCallable<
+    { participantId: string; accessCode: string },
+    { ok: true }
+  >(functions, "resetSeminarParticipantAccessCode");
+  return (await call({ participantId, accessCode: normalized })).data;
+}
 export async function saveJudgeScore(
   seminarId: string,
   input: Omit<JudgeScore, "id">,
@@ -488,15 +501,6 @@ export async function submitParticipantAnswers(
       responseCount: number;
       theoryScore: number;
       theoryMaximum: 35;
-      mcqFeedback: Array<{
-        questionId: string;
-        prompt: string;
-        response: string;
-        correct: boolean;
-        correctOption: string;
-        marksAwarded: number;
-        maximum: number;
-      }>;
     }
   >(functions, "submitSeminarParticipantAnswers", { timeout: 30000 });
   return (await call({ seminarId, eventId, teamId, accessCode, answers })).data;

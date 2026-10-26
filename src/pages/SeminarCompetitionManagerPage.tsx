@@ -11,11 +11,11 @@ import {
 } from "../firebase/seminars";
 import {
   addCompetitionEvent,
-  updateCompetitionEventStatus,
   updateCompetitionEventRubric,
   updateCompetitionEventJudgeCount,
   updateCompetitionEventDuration,
   addParticipant,
+  resetParticipantAccessCode,
   addSeminarQuestion,
   updateSeminarQuestion,
   deleteSeminarQuestion,
@@ -24,7 +24,6 @@ import {
   markSeminarAnswerAttempt,
   grantParticipantExtraAttempt,
   grantAudienceExtraAttempt,
-  saveJudgeScore,
   verifySeminarAttendance,
   watchSeminarAttendance,
   watchCompetitionEvents,
@@ -180,11 +179,8 @@ export default function SeminarCompetitionManagerPage() {
       membersText: "",
       accessCode: "",
     }),
-    [selected, setSelected] = useState(""),
-    [criteria, setCriteria] = useState(
-      defaultRubric.map((item) => ({ ...item, score: 0, comment: "" })),
-    ),
     [rubricDrafts, setRubricDrafts] = useState<Record<string, string>>({}),
+    [replacementCodes, setReplacementCodes] = useState<Record<string, string>>({}),
     [session, setSession] = useState({
       title: "",
       date: "",
@@ -237,16 +233,6 @@ export default function SeminarCompetitionManagerPage() {
         member.active &&
         member.role === "Registration and Attendance Coordinator",
     );
-  const current = people.find((x) => x.id === selected);
-  const currentEvent = events.find((event) => event.id === current?.eventId);
-  useEffect(() => {
-    const rubric = currentEvent?.rubric?.length
-      ? currentEvent.rubric
-      : defaultRubric;
-    setCriteria(rubric.map((item) => ({ ...item, score: 0, comment: "" })));
-  }, [currentEvent?.id, currentEvent?.rubric]);
-  const total = criteria.reduce((s, x) => s + x.score, 0),
-    maximum = criteria.reduce((s, x) => s + x.maximum, 0);
   const leaderboard = useMemo(
     () =>
       people
@@ -293,23 +279,6 @@ export default function SeminarCompetitionManagerPage() {
         </Card>
       </TutorLayout>
     );
-  }
-  async function submitJudge() {
-    if (!currentUser || !current) return;
-    await saveJudgeScore(seminarId, {
-      participantId: current.id,
-      eventId: current.eventId,
-      judgeUid: currentUser.uid,
-      judgeName: String(
-        (userProfile as Record<string, unknown> | null)?.fullName ||
-          currentUser.email ||
-          "Judge",
-      ),
-      total,
-      maximum,
-      checklist: criteria,
-    });
-    setMessage("Judge score and checklist published.");
   }
   return (
     <TutorLayout
@@ -481,20 +450,9 @@ export default function SeminarCompetitionManagerPage() {
                         <option value={1}>One judge</option>
                         <option value={2}>Two judges</option>
                       </select>
-                      <select
-                        className="rounded-lg border p-2"
-                        value={item.status}
-                        onChange={(event) =>
-                          void updateCompetitionEventStatus(
-                            item.id,
-                            event.target.value as CompetitionEvent["status"],
-                          )
-                        }
-                      >
-                        <option value="draft">Draft</option>
-                        <option value="live">Live</option>
-                        <option value="closed">Closed</option>
-                      </select>
+                      <span className="rounded-lg bg-white px-3 py-2 text-sm font-bold capitalize">
+                        {item.status === "closed" ? "Completed" : item.status}
+                      </span>
                     </div>
                   </div>
                   <label className="mt-3 block text-sm font-bold">
@@ -751,7 +709,7 @@ export default function SeminarCompetitionManagerPage() {
                 key={x.p.id}
                 className="flex w-full flex-wrap items-center justify-between gap-3 rounded-xl border p-3 text-left"
               >
-                <button onClick={() => setSelected(x.p.id)} className="min-w-0 flex-1 text-left">
+              <div className="min-w-0 flex-1 text-left">
                   <b>
                     {i + 1}. {x.p.name}
                   </b>
@@ -763,7 +721,7 @@ export default function SeminarCompetitionManagerPage() {
                       {x.p.members.map((member) => member.name).join(", ")}
                     </small>
                   ) : null}
-                </button>
+                </div>
                 <div className="flex items-center gap-3">
                   <b>
                     {x.official == null
@@ -784,84 +742,39 @@ export default function SeminarCompetitionManagerPage() {
                     Grant extra attempt
                   </Button>
                 </div>
+                <div className="w-full border-t pt-3 sm:flex sm:items-center sm:gap-2">
+                  <input
+                    className={`${field} sm:max-w-xs`}
+                    type="text"
+                    minLength={6}
+                    value={replacementCodes[x.p.id] || ""}
+                    onChange={(event) =>
+                      setReplacementCodes({
+                        ...replacementCodes,
+                        [x.p.id]: event.target.value,
+                      })
+                    }
+                    placeholder="New private access code"
+                  />
+                  <Button
+                    className="mt-2 sm:mt-0"
+                    variant="outline"
+                    disabled={(replacementCodes[x.p.id] || "").trim().length < 6}
+                    onClick={async () => {
+                      await resetParticipantAccessCode(
+                        x.p.id,
+                        replacementCodes[x.p.id] || "",
+                      );
+                      setReplacementCodes({ ...replacementCodes, [x.p.id]: "" });
+                      setMessage(`Private access code reset for ${x.p.name}. Share the replacement code securely with that team.`);
+                    }}
+                  >
+                    Reset private code
+                  </Button>
+                </div>
               </div>
             ))}
           </div>
-        </Card>
-        <Card>
-          <h2 className="text-xl font-black">Judge scoring</h2>
-          <select
-            className={`${field} mt-4`}
-            value={selected}
-            onChange={(e) => setSelected(e.target.value)}
-          >
-            <option value="">Select participant</option>
-            {people.map((x) => (
-              <option value={x.id} key={x.id}>
-                {x.name}
-              </option>
-            ))}
-          </select>
-          {current && (
-            <div className="mt-4 space-y-3">
-              {criteria.map((c, i) => (
-                <div className="rounded-xl border p-3" key={c.criterion}>
-                  <div className="flex justify-between">
-                    <b>{c.criterion}</b>
-                    <span>/{c.maximum}</span>
-                  </div>
-                  <div className="mt-2 grid gap-2 sm:grid-cols-[100px_1fr]">
-                    <input
-                      className={field}
-                      type="number"
-                      min="0"
-                      max={c.maximum}
-                      value={c.score}
-                      onChange={(e) =>
-                        setCriteria((v) =>
-                          v.map((x, j) =>
-                            j === i
-                              ? {
-                                  ...x,
-                                  score: Math.min(
-                                    Number(e.target.value),
-                                    x.maximum,
-                                  ),
-                                }
-                              : x,
-                          ),
-                        )
-                      }
-                    />
-                    <input
-                      className={field}
-                      value={c.comment}
-                      onChange={(e) =>
-                        setCriteria((v) =>
-                          v.map((x, j) =>
-                            j === i ? { ...x, comment: e.target.value } : x,
-                          ),
-                        )
-                      }
-                      placeholder="Judge comment"
-                    />
-                  </div>
-                </div>
-              ))}
-              <div className="flex items-center justify-between">
-                <b className="text-xl">
-                  Total: {total}/{maximum}
-                </b>
-                <Button onClick={() => void submitJudge()}>
-                  Publish judge score
-                </Button>
-              </div>
-              <p className="text-sm text-slate-500">
-                Each signed-in judge can publish one score per participant.
-                Their latest score replaces their earlier one.
-              </p>
-            </div>
-          )}
         </Card>
         <Card>
           <h2 className="text-xl font-black">Set questions in the browser</h2>

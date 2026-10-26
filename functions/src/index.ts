@@ -5205,7 +5205,6 @@ export const submitSeminarParticipantAnswers = onCall(
     const programme = financeText(profile.get("programmeTitle"), 240);
     const className = financeText(profile.get("className") ?? profile.get("yearOfStudy") ?? profile.get("academicYear"), 160);
     const cleanAnswers: Record<string, string> = {};
-    const mcqFeedback: Array<{ questionId: string; prompt: string; response: string; correct: boolean; correctOption: string; marksAwarded: number; maximum: number }> = [];
     let theoryScore = 0;
     let theoryMaximum = 0;
     const batch = db.batch();
@@ -5218,7 +5217,6 @@ export const submitSeminarParticipantAnswers = onCall(
         const correctOption = financeText(question.get("correctOption"), 1000);
         const correct = Boolean(response && response === correctOption);
         if (correct) theoryScore += marks;
-        mcqFeedback.push({ questionId: question.id, prompt: financeText(question.get("prompt"), 12000), response, correct, correctOption, marksAwarded: correct ? marks : 0, maximum: marks });
       }
       batch.set(db.collection("seminarParticipantResponses").doc(`${seminarId}_${participantId}_${question.id}`), { seminarId, eventId, participantId, participantName, department, programme, className, questionId: question.id, questionPrompt: financeText(question.get("prompt"), 12000), response, submittedByUid: request.auth.uid, submittedByEmail: signedInEmail, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     }
@@ -5232,7 +5230,7 @@ export const submitSeminarParticipantAnswers = onCall(
     batch.set(team.ref, { theoryScore, theoryMaximum, theoryWeightedScore, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     batch.set(submissionRef, { seminarId, eventId, userId: request.auth.uid, participantId, participantName, department, programme, className, answers: cleanAnswers, theoryScore, theoryMaximum, theoryWeightedScore, attemptsUsed: attemptsUsed + 1, submittedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     await batch.commit();
-    return { responseCount: questions.length, theoryScore: theoryWeightedScore, theoryMaximum: 35, mcqFeedback };
+    return { responseCount: questions.length, theoryScore: theoryWeightedScore, theoryMaximum: 35 };
   },
 );
 
@@ -5253,6 +5251,30 @@ export const grantSeminarParticipantExtraAttempt = onCall(
     if (!team.exists || financeText(team.get("seminarId"), 180) !== seminarId || financeText(team.get("eventId"), 180) !== eventId) throw new HttpsError("not-found", "The selected team was not found in this event.");
     const ref = db.collection("seminarParticipantAttemptAllowances").doc(`${seminarId}_${eventId}_${participantId}`);
     await ref.set({ seminarId, eventId, participantId, extraAttempts: FieldValue.increment(1), grantedByUid: request.auth.uid, grantedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    return { ok: true as const };
+  },
+);
+
+/** Replaces a forgotten team code; the original hash is deliberately not reversible. */
+export const resetSeminarParticipantAccessCode = onCall(
+  { region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false },
+  async (request) => {
+    if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
+    const input = (request.data ?? {}) as Record<string, unknown>;
+    const participantId = financeText(input.participantId, 180);
+    const accessCode = financeText(input.accessCode, 120).trim().toUpperCase();
+    if (!participantId || accessCode.length < 6) throw new HttpsError("invalid-argument", "Enter a replacement code containing at least 6 characters.");
+    const team = await db.collection("seminarParticipants").doc(participantId).get();
+    if (!team.exists) throw new HttpsError("not-found", "The selected team was not found.");
+    const seminarId = financeText(team.get("seminarId"), 180);
+    const [profile, seminar, membership] = await Promise.all([
+      db.collection("users").doc(request.auth.uid).get(),
+      db.collection("seminars").doc(seminarId).get(),
+      db.collection("seminarCommittee").doc(`${seminarId}_${request.auth.uid}`).get(),
+    ]);
+    const authorised = profile.get("role") === "admin" || seminar.get("ownerUid") === request.auth.uid || (membership.get("active") === true && membership.get("role") === "Departmental Track Coordinator");
+    if (!authorised) throw new HttpsError("permission-denied", "Only the event owner or Departmental Track Coordinator can reset a team access code.");
+    await team.ref.set({ accessCodeHash: createHash("sha256").update(accessCode).digest("hex"), accessCodeResetByUid: request.auth.uid, accessCodeResetAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     return { ok: true as const };
   },
 );

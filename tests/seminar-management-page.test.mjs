@@ -226,6 +226,7 @@ test("students can submit timed team answers and judges produce transparent offi
     hub,
     studentLayout,
     manager,
+    judges,
     participants,
     live,
     service,
@@ -236,6 +237,7 @@ test("students can submit timed team answers and judges produce transparent offi
     readFile("src/pages/SeminarHubPage.tsx", "utf8"),
     readFile("src/components/layout/StudentLayout.tsx", "utf8"),
     readFile("src/pages/SeminarCompetitionManagerPage.tsx", "utf8"),
+    readFile("src/pages/SeminarJudgesPage.tsx", "utf8"),
     readFile("src/pages/SeminarParticipantsPage.tsx", "utf8"),
     readFile("src/pages/SeminarLivePage.tsx", "utf8"),
     readFile("src/firebase/seminarCompetition.ts", "utf8"),
@@ -268,7 +270,15 @@ test("students can submit timed team answers and judges produce transparent offi
   assert.match(functions, /export const grantSeminarAudienceExtraAttempt/);
   assert.match(manager, /Grant extra attempt/);
   assert.match(manager, /Grant extra challenge attempt/);
-  assert.match(participants, /Immediate MCQ feedback/);
+  assert.doesNotMatch(participants, /correct answer:/);
+  assert.match(participants, /Theory score:/);
+  assert.doesNotMatch(manager, /<h2 className="text-xl font-black">Judge scoring/);
+  assert.match(manager, /Reset private code/);
+  assert.match(service, /resetParticipantAccessCode/);
+  assert.match(judges, /ownerUid === currentUser\?\.uid/);
+  assert.match(judges, /Start event/);
+  assert.match(judges, /Stop event/);
+  assert.match(judges, /Mark completed/);
   assert.match(functions, /private access code is incorrect/);
   assert.match(functions, /teamSnapshot/);
   assert.match(manager, /Private team access code/);

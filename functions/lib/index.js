@@ -1,8 +1,8 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.updateTenantProfile = exports.createTenant = exports.bootstrapTenantWorkspace = exports.completeModuleLearning = exports.aiMarkEssayAttempt = exports.completeLessonLearning = exports.getLessonModuleProgress = exports.submitQuizAttempt = exports.getStudentPostQuizDestination = exports.requestStudentQuizReattempt = exports.grantStudentLearningProgressionOverride = exports.permanentlyDeleteQuizTrusted = exports.permanentlyDeleteQuestionTrusted = exports.createAiExaminationQuestionsTrusted = exports.grantStudentQuizReattempt = exports.getStudentQuizAttemptUsage = exports.getTutorMarketplaceAnalytics = exports.reconcileTutorMarketplaceRevenue = exports.getStudentAssessmentAttemptReview = exports.getTutorAssessmentAttempt = exports.saveTutorAssessmentMarking = exports.getTutorAssessmentAttempts = exports.getTutorQuizAnalytics = exports.getLessonResourceAccessUrl = exports.reviewMarketplaceSellerVerification = exports.upsertMarketplaceCoupon = exports.validateMarketplaceCoupon = exports.upsertMarketplacePromotion = exports.moderateMarketplaceReview = exports.voteMarketplaceReview = exports.submitMarketplaceReview = exports.cancelTutorSubscriptionAtPeriodEnd = exports.refreshTutorSubscriptionLifecycle = exports.requestCommerceRefund = exports.reconcileCommercePayment = exports.flutterwaveCommerceWebhook = exports.createMarketplaceCartCheckout = exports.createCommerceCheckout = exports.upsertFinanceCommissionRule = exports.completeFinanceWithdrawal = exports.reviewFinanceWithdrawal = exports.requestFinanceWithdrawal = exports.distributeFinanceRevenue = exports.createFinanceWallet = exports.flutterwaveWebhook = exports.createDonationCheckout = exports.medicalElitesAi = exports.removeTutorFromInstitution = exports.setInstitutionTutorAccess = exports.getInstitutionTutorMemberships = void 0;
-exports.onStorageObjectFinalized = exports.getStudentAssessmentPackage = exports.getPublishedModuleLessonsV2 = exports.getTutorRegistrationLinkStudents = exports.claimRegistrationLinkTrusted = exports.releaseTutorSharedContentAttempt = exports.markTutorSharedContentAttempt = exports.aiMarkTutorSharedContentAttempt = exports.getTutorContentCampaigns = exports.getTutorSharedContentResult = exports.submitTutorSharedContentAttempt = exports.captureTutorLeadAndOpenContent = exports.getTutorContentShareLink = exports.createTutorContentShareLink = exports.markSeminarAudienceAttempt = exports.aiMarkSeminarAudienceAttempt = exports.grantSeminarAudienceExtraAttempt = exports.submitSeminarAudienceAnswers = exports.grantSeminarParticipantExtraAttempt = exports.submitSeminarParticipantAnswers = exports.validateSeminarParticipantAccess = exports.verifySeminarAttendance = exports.getPublicSeminarQuestions = exports.searchPublicSeminars = exports.revokeSeminarCommitteeMember = exports.authoriseSeminarCommitteeMember = exports.findSeminarCommitteeCandidate = exports.getPublicRegistrationLinkTrusted = exports.listSubscriptionPlansTrusted = exports.getPlatformOverviewSnapshot = exports.notifyStudentsWhenAssignmentPublished = exports.notifyExaminationSubmissionWorkflow = exports.notifyStudentsWhenExaminationPublished = exports.notifyStudentsWhenAssessmentPublished = exports.notifyStudentsWhenLessonPublished = exports.getPublicCourseCatalogueSnapshotV2 = exports.getPublishedCourseModulesV2 = exports.getTutorEnrollmentCourseUnits = exports.resolveTenantWorkspaceTrusted = exports.updateOwnStudentProfile = exports.updateOwnTutorProfile = exports.synchronizeStudentIdentity = exports.getStudentLearningOverview = exports.getPublicCourseCatalogueSnapshot = exports.refreshMarketplaceLearningAccess = exports.updateTenantSubscriptionStatus = exports.assignTenantSubscription = exports.saveSubscriptionPlan = exports.assignTenantOwner = exports.updateTenantStatus = void 0;
-exports.getLiveClassRoster = exports.updateLiveClassPresence = exports.updateOpenLiveClassPresence = exports.joinOpenLiveClass = exports.getOpenLiveClass = exports.joinLiveClass = exports.manageLiveClass = exports.getLiveClassSession = exports.listLiveClasses = exports.saveLiveClass = exports.decideMarketplaceProductApproval = exports.reviewMarketplaceCourseUnitForApproval = exports.cancelStorageUploadReservation = exports.reserveStorageUpload = exports.onStorageObjectDeleted = void 0;
+exports.getStudentAssessmentPackage = exports.getPublishedModuleLessonsV2 = exports.getTutorRegistrationLinkStudents = exports.claimRegistrationLinkTrusted = exports.releaseTutorSharedContentAttempt = exports.markTutorSharedContentAttempt = exports.aiMarkTutorSharedContentAttempt = exports.getTutorContentCampaigns = exports.getTutorSharedContentResult = exports.submitTutorSharedContentAttempt = exports.captureTutorLeadAndOpenContent = exports.getTutorContentShareLink = exports.createTutorContentShareLink = exports.markSeminarAudienceAttempt = exports.aiMarkSeminarAudienceAttempt = exports.grantSeminarAudienceExtraAttempt = exports.submitSeminarAudienceAnswers = exports.resetSeminarParticipantAccessCode = exports.grantSeminarParticipantExtraAttempt = exports.submitSeminarParticipantAnswers = exports.validateSeminarParticipantAccess = exports.verifySeminarAttendance = exports.getPublicSeminarQuestions = exports.searchPublicSeminars = exports.revokeSeminarCommitteeMember = exports.authoriseSeminarCommitteeMember = exports.findSeminarCommitteeCandidate = exports.getPublicRegistrationLinkTrusted = exports.listSubscriptionPlansTrusted = exports.getPlatformOverviewSnapshot = exports.notifyStudentsWhenAssignmentPublished = exports.notifyExaminationSubmissionWorkflow = exports.notifyStudentsWhenExaminationPublished = exports.notifyStudentsWhenAssessmentPublished = exports.notifyStudentsWhenLessonPublished = exports.getPublicCourseCatalogueSnapshotV2 = exports.getPublishedCourseModulesV2 = exports.getTutorEnrollmentCourseUnits = exports.resolveTenantWorkspaceTrusted = exports.updateOwnStudentProfile = exports.updateOwnTutorProfile = exports.synchronizeStudentIdentity = exports.getStudentLearningOverview = exports.getPublicCourseCatalogueSnapshot = exports.refreshMarketplaceLearningAccess = exports.updateTenantSubscriptionStatus = exports.assignTenantSubscription = exports.saveSubscriptionPlan = exports.assignTenantOwner = exports.updateTenantStatus = void 0;
+exports.getLiveClassRoster = exports.updateLiveClassPresence = exports.updateOpenLiveClassPresence = exports.joinOpenLiveClass = exports.getOpenLiveClass = exports.joinLiveClass = exports.manageLiveClass = exports.getLiveClassSession = exports.listLiveClasses = exports.saveLiveClass = exports.decideMarketplaceProductApproval = exports.reviewMarketplaceCourseUnitForApproval = exports.cancelStorageUploadReservation = exports.reserveStorageUpload = exports.onStorageObjectDeleted = exports.onStorageObjectFinalized = void 0;
 const app_1 = require("firebase-admin/app");
 const auth_1 = require("firebase-admin/auth");
 const storage_1 = require("firebase-admin/storage");
@@ -5074,7 +5074,6 @@ exports.submitSeminarParticipantAnswers = (0, https_1.onCall)({ region: "us-cent
     const programme = financeText(profile.get("programmeTitle"), 240);
     const className = financeText(profile.get("className") ?? profile.get("yearOfStudy") ?? profile.get("academicYear"), 160);
     const cleanAnswers = {};
-    const mcqFeedback = [];
     let theoryScore = 0;
     let theoryMaximum = 0;
     const batch = db.batch();
@@ -5088,7 +5087,6 @@ exports.submitSeminarParticipantAnswers = (0, https_1.onCall)({ region: "us-cent
             const correct = Boolean(response && response === correctOption);
             if (correct)
                 theoryScore += marks;
-            mcqFeedback.push({ questionId: question.id, prompt: financeText(question.get("prompt"), 12000), response, correct, correctOption, marksAwarded: correct ? marks : 0, maximum: marks });
         }
         batch.set(db.collection("seminarParticipantResponses").doc(`${seminarId}_${participantId}_${question.id}`), { seminarId, eventId, participantId, participantName, department, programme, className, questionId: question.id, questionPrompt: financeText(question.get("prompt"), 12000), response, submittedByUid: request.auth.uid, submittedByEmail: signedInEmail, updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
     }
@@ -5103,7 +5101,7 @@ exports.submitSeminarParticipantAnswers = (0, https_1.onCall)({ region: "us-cent
     batch.set(team.ref, { theoryScore, theoryMaximum, theoryWeightedScore, updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
     batch.set(submissionRef, { seminarId, eventId, userId: request.auth.uid, participantId, participantName, department, programme, className, answers: cleanAnswers, theoryScore, theoryMaximum, theoryWeightedScore, attemptsUsed: attemptsUsed + 1, submittedAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
     await batch.commit();
-    return { responseCount: questions.length, theoryScore: theoryWeightedScore, theoryMaximum: 35, mcqFeedback };
+    return { responseCount: questions.length, theoryScore: theoryWeightedScore, theoryMaximum: 35 };
 });
 /** Grants one controlled replacement attempt after an accidental exit or premature submission. */
 exports.grantSeminarParticipantExtraAttempt = (0, https_1.onCall)({ region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false }, async (request) => {
@@ -5124,6 +5122,30 @@ exports.grantSeminarParticipantExtraAttempt = (0, https_1.onCall)({ region: "us-
         throw new https_1.HttpsError("not-found", "The selected team was not found in this event.");
     const ref = db.collection("seminarParticipantAttemptAllowances").doc(`${seminarId}_${eventId}_${participantId}`);
     await ref.set({ seminarId, eventId, participantId, extraAttempts: firestore_1.FieldValue.increment(1), grantedByUid: request.auth.uid, grantedAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
+    return { ok: true };
+});
+/** Replaces a forgotten team code; the original hash is deliberately not reversible. */
+exports.resetSeminarParticipantAccessCode = (0, https_1.onCall)({ region: "us-central1", timeoutSeconds: 30, memory: "256MiB", enforceAppCheck: false }, async (request) => {
+    if (!request.auth)
+        throw new https_1.HttpsError("unauthenticated", "Please sign in.");
+    const input = (request.data ?? {});
+    const participantId = financeText(input.participantId, 180);
+    const accessCode = financeText(input.accessCode, 120).trim().toUpperCase();
+    if (!participantId || accessCode.length < 6)
+        throw new https_1.HttpsError("invalid-argument", "Enter a replacement code containing at least 6 characters.");
+    const team = await db.collection("seminarParticipants").doc(participantId).get();
+    if (!team.exists)
+        throw new https_1.HttpsError("not-found", "The selected team was not found.");
+    const seminarId = financeText(team.get("seminarId"), 180);
+    const [profile, seminar, membership] = await Promise.all([
+        db.collection("users").doc(request.auth.uid).get(),
+        db.collection("seminars").doc(seminarId).get(),
+        db.collection("seminarCommittee").doc(`${seminarId}_${request.auth.uid}`).get(),
+    ]);
+    const authorised = profile.get("role") === "admin" || seminar.get("ownerUid") === request.auth.uid || (membership.get("active") === true && membership.get("role") === "Departmental Track Coordinator");
+    if (!authorised)
+        throw new https_1.HttpsError("permission-denied", "Only the event owner or Departmental Track Coordinator can reset a team access code.");
+    await team.ref.set({ accessCodeHash: (0, node_crypto_1.createHash)("sha256").update(accessCode).digest("hex"), accessCodeResetByUid: request.auth.uid, accessCodeResetAt: firestore_1.FieldValue.serverTimestamp(), updatedAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
     return { ok: true };
 });
 /** Stores a trusted audience attempt and automatically marks only objective items. */
