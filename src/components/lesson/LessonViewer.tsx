@@ -524,8 +524,10 @@ function VersionedNotesViewer({
           if (active) setViewUrl(url);
           return;
         }
-        const officeUrl = `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(selected?.downloadUrl || "")}`;
-        if (active) setViewUrl(officeUrl);
+        // Word and PowerPoint notes are rendered from the readable text captured
+        // during upload. Microsoft Office Online cannot fetch protected Firebase
+        // objects because its servers do not share the learner's authenticated session.
+        if (active) setViewUrl("");
       } catch (error) {
         console.error("Notes preview authorization failed:", error);
         if (active) setViewError("This notes version could not be opened online.");
@@ -582,7 +584,19 @@ function VersionedNotesViewer({
               <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
                 {viewError ? <p className="p-5 text-sm text-red-700">{viewError}</p> : viewUrl ? (
                   <iframe title={`${item.title} version ${item.version}`} src={viewUrl} className="min-h-[680px] w-full bg-white" allow="fullscreen" />
-                ) : <p className="p-5 text-sm text-slate-600">Opening notes…</p>}
+                ) : item.extractedText ? (
+                  <div className="max-h-[680px] overflow-y-auto bg-white p-6 sm:p-8">
+                    <div className="mx-auto max-w-4xl space-y-4">
+                      {item.extractedText.split(/\n+/).map((paragraph, paragraphIndex) => (
+                        <p key={`${item.id}-paragraph-${paragraphIndex}`} className="whitespace-pre-wrap leading-7 text-slate-800">{paragraph}</p>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="p-5 text-sm text-amber-900">
+                    Online preview is unavailable for this older Office file. Ask the tutor to replace it with a PDF, .docx or .pptx version, or use the download option if enabled.
+                  </div>
+                )}
               </div>
             )}
           </article>

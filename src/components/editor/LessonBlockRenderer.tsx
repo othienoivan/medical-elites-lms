@@ -834,6 +834,12 @@ function VersionedNotesEditor({
                 } catch (error) {
                   console.warn("Readable text could not be extracted from the notes.", error);
                 }
+                const supportsOnlineView = uploaded.contentType === "application/pdf"
+                  || uploaded.file.name.toLowerCase().endsWith(".docx")
+                  || uploaded.file.name.toLowerCase().endsWith(".pptx");
+                const savedAccessMode = supportsOnlineView
+                  ? accessMode
+                  : accessMode === "both" || accessMode === "view" ? "download" : accessMode;
                 saveVersions([...versions, {
                   id: crypto.randomUUID(),
                   title: title.trim(),
@@ -844,7 +850,7 @@ function VersionedNotesEditor({
                   downloadUrl: uploaded.downloadUrl,
                   contentType: uploaded.contentType,
                   size: uploaded.size,
-                  accessMode,
+                  accessMode: savedAccessMode,
                   published,
                   uploadedAt: new Date().toISOString(),
                   ...(extractedText ? { extractedText } : {}),
@@ -852,6 +858,9 @@ function VersionedNotesEditor({
                 setTitle("");
                 setDescription("");
                 setVersion("");
+                if (!supportsOnlineView && accessMode !== "download") {
+                  window.alert("Legacy .doc and .ppt files cannot be viewed reliably online. This version was saved as download-only. Upload PDF, .docx or .pptx to enable online viewing.");
+                }
               }}
             />
           ) : (

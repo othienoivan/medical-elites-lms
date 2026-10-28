@@ -20,6 +20,9 @@ test("lesson builder supports versioned notes and controlled student access", as
   assert.match(viewer, /filter\(\(item\) => item\.published\)/);
   assert.match(viewer, /item\.accessMode === "view"/);
   assert.match(viewer, /item\.accessMode === "download"/);
+  assert.doesNotMatch(viewer, /view\.officeapps\.live\.com/);
+  assert.match(viewer, /item\.extractedText\.split/);
+  assert.match(editor, /Legacy \.doc and \.ppt files cannot be viewed reliably online/);
   assert.match(model, /version: string/);
   assert.match(model, /description: string/);
 });
