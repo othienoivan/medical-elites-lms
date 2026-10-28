@@ -45,6 +45,7 @@ const blockTypes: { label: string; type: LessonBlockType }[] = [
   { label: "PDF Resource", type: "pdf" },
   { label: "PowerPoint", type: "powerpoint" },
   { label: "Word Document", type: "document" },
+  { label: "Versioned Notes", type: "notes" },
   { label: "Clinical Case", type: "clinical-case" },
   { label: "Drug Table", type: "drug-table" },
   { label: "OSCE Station", type: "osce-station" },
@@ -72,6 +73,7 @@ export default function LessonBuilderPage() {
   const [quizPassMark, setQuizPassMark] = useState(80);
   const [quizTimeLimitMinutes, setQuizTimeLimitMinutes] = useState(30);
   const [aiGenerating, setAiGenerating] = useState(false);
+  const [quizQuestionType, setQuizQuestionType] = useState<"all" | "mcq" | "short-answer" | "essay">("all");
   const [aiObjectivesGenerating, setAiObjectivesGenerating] = useState(false);
 
   const sensors = useSensors(
@@ -297,10 +299,16 @@ export default function LessonBuilderPage() {
         return;
       }
 
+      const questionInstructions = {
+        all: "Generate exactly 10 assessment questions: 6 single-best-answer MCQs, 2 short-answer questions and 2 long-answer essay questions.",
+        mcq: "Generate exactly 10 single-best-answer MCQs. Every question must have type mcq.",
+        "short-answer": "Generate exactly 10 short-answer questions. Every question must have type short-answer.",
+        essay: "Generate exactly 10 long-answer essay questions. Every question must have type essay.",
+      }[quizQuestionType];
+
       const response = await generateAiResponse({
         mode: "tutor_questions",
-        prompt:
-          "Generate exactly 10 assessment questions strictly from this lesson content: 6 single-best-answer MCQs, 2 short-answer questions and 2 essay questions. Return ONLY valid JSON as an array. Every item must contain type (mcq|short-answer|essay), questionText, options (4 strings for MCQ, empty array otherwise), correctIndex (0-3 for MCQ, 0 otherwise), modelAnswer, markingGuide, explanation, difficulty (easy|medium|hard), bloomLevel (remember|understand|apply|analyze|evaluate|create), topic and marks. Essay marking guides must be explicit point-based criteria whose allocated points add up exactly to marks.",
+        prompt: `${questionInstructions} Use only this lesson content. Return ONLY valid JSON as an array. Every item must contain type (mcq|short-answer|essay), questionText, options (4 strings for MCQ, empty array otherwise), correctIndex (0-3 for MCQ, 0 otherwise), modelAnswer, markingGuide, explanation, difficulty (easy|medium|hard), bloomLevel (remember|understand|apply|analyze|evaluate|create), topic and marks. Essay marking guides must be explicit point-based criteria whose allocated points add up exactly to marks.`,
         context,
       });
 
@@ -318,7 +326,10 @@ export default function LessonBuilderPage() {
       const generated = parsed.slice(0, 20).map<Question>((item) => {
         const type = ["mcq", "short-answer", "essay"].includes(String(item.type))
           ? (String(item.type) as Question["type"])
-          : "mcq";
+          : quizQuestionType === "all" ? "mcq" : quizQuestionType;
+        if (quizQuestionType !== "all" && type !== quizQuestionType) {
+          throw new Error(`AI returned ${type} questions when ${quizQuestionType} was selected. Please try again.`);
+        }
         const optionTexts = type === "mcq" && Array.isArray(item.options)
           ? item.options.map(String).slice(0, 4)
           : [];
@@ -566,6 +577,22 @@ export default function LessonBuilderPage() {
           </div>
 
           <div className="flex flex-wrap gap-3">
+            <label className="grid gap-1 text-sm font-semibold text-blue-900">
+              Question type
+              <select
+                aria-label="AI lesson quiz question type"
+                value={quizQuestionType}
+                onChange={(event) => setQuizQuestionType(event.target.value as typeof quizQuestionType)}
+                disabled={aiGenerating || aiObjectivesGenerating || saving || loadingLesson}
+                className="rounded-xl border border-blue-300 bg-white px-3 py-2 text-slate-900"
+              >
+                <option value="all">All question types</option>
+                <option value="mcq">MCQs only</option>
+                <option value="short-answer">Short Answer only</option>
+                <option value="essay">Long Answer only</option>
+              </select>
+            </label>
+
             <Button
               variant="outline"
               onClick={() => navigate("/tutor/lessons")}

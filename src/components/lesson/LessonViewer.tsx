@@ -4,6 +4,7 @@ import InteractiveQuestion from "./InteractiveQuestion";
 import { Download, FileDown, FileText } from "lucide-react";
 import Button from "../ui/Button";
 import { getLessonResourceAccessUrl } from "../../firebase/lessonResourceAccess";
+import { parseLessonNoteVersions, type LessonNoteVersion } from "../../models/LessonNote";
 
 type Props = {
   blocks: LessonBlock[];
@@ -156,6 +157,14 @@ export default function LessonViewer({ blocks, lessonId, courseUnitId }: Props) 
               buttonLabel="Download Word Document"
               note="Browser preview has been disabled. Download the original document to read it."
               filePath={block.metadata?.filePath as string | undefined}
+              lessonId={lessonId}
+              courseUnitId={courseUnitId}
+            />
+          )}
+
+          {block.type === "notes" && (
+            <VersionedNotesViewer
+              versions={parseLessonNoteVersions(block.metadata?.noteVersions).filter((item) => item.published)}
               lessonId={lessonId}
               courseUnitId={courseUnitId}
             />
@@ -476,6 +485,111 @@ function formatFileSize(size?: number): string | null {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function VersionedNotesViewer({
+  versions,
+  lessonId,
+  courseUnitId,
+}: {
+  versions: LessonNoteVersion[];
+  lessonId?: string;
+  courseUnitId?: string;
+}) {
+  const [openVersionId, setOpenVersionId] = useState<string | null>(null);
+  const [viewUrl, setViewUrl] = useState("");
+  const [viewError, setViewError] = useState("");
+  const selected = versions.find((item) => item.id === openVersionId);
+
+  useEffect(() => {
+    let active = true;
+    if (!selected) {
+      setViewUrl("");
+      setViewError("");
+      return () => { active = false; };
+    }
+
+    async function resolveViewUrl() {
+      try {
+        setViewError("");
+        const isPdf = selected?.contentType === "application/pdf" || selected?.fileName.toLowerCase().endsWith(".pdf");
+        if (isPdf && selected?.filePath) {
+          const url = await getLessonResourceAccessUrl({
+            filePath: selected.filePath,
+            lessonId,
+            courseUnitId,
+            disposition: "inline",
+            fileName: selected.fileName,
+          });
+          if (active) setViewUrl(url);
+          return;
+        }
+        const officeUrl = `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(selected?.downloadUrl || "")}`;
+        if (active) setViewUrl(officeUrl);
+      } catch (error) {
+        console.error("Notes preview authorization failed:", error);
+        if (active) setViewError("This notes version could not be opened online.");
+      }
+    }
+
+    void resolveViewUrl();
+    return () => { active = false; };
+  }, [courseUnitId, lessonId, selected]);
+
+  if (versions.length === 0) return null;
+
+  return (
+    <div className="space-y-4 rounded-2xl border border-blue-100 bg-blue-50 p-5">
+      <div>
+        <h3 className="text-xl font-bold text-blue-950">Lesson Notes</h3>
+        <p className="mt-1 text-sm text-blue-800">Published notes and earlier versions made available by your tutor.</p>
+      </div>
+      {[...versions].reverse().map((item, index) => {
+        const canView = item.accessMode === "view" || item.accessMode === "both";
+        const canDownload = item.accessMode === "download" || item.accessMode === "both";
+        return (
+          <article key={item.id} className="rounded-xl border border-blue-100 bg-white p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="font-bold text-slate-950">{item.title}</h4>
+                  <span className="rounded-full bg-blue-100 px-2 py-1 text-xs font-bold text-blue-800">Version {item.version}</span>
+                  {index === 0 && <span className="rounded-full bg-emerald-100 px-2 py-1 text-xs font-bold text-emerald-800">Latest</span>}
+                </div>
+                <p className="mt-2 text-sm text-slate-600">{item.description}</p>
+                <p className="mt-1 text-xs text-slate-500">{item.fileName}{formatFileSize(item.size) ? ` · ${formatFileSize(item.size)}` : ""}</p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {canView && (
+                  <Button variant="outline" onClick={() => setOpenVersionId(openVersionId === item.id ? null : item.id)}>
+                    {openVersionId === item.id ? "Close notes" : "View online"}
+                  </Button>
+                )}
+                {canDownload && (
+                  <Button onClick={() => void downloadFile({
+                    url: item.downloadUrl,
+                    fileName: item.fileName,
+                    filePath: item.filePath,
+                    lessonId,
+                    courseUnitId,
+                  }).catch((error) => console.error("Notes download failed:", error))}>
+                    <Download size={18} /> Download
+                  </Button>
+                )}
+              </div>
+            </div>
+            {openVersionId === item.id && (
+              <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
+                {viewError ? <p className="p-5 text-sm text-red-700">{viewError}</p> : viewUrl ? (
+                  <iframe title={`${item.title} version ${item.version}`} src={viewUrl} className="min-h-[680px] w-full bg-white" allow="fullscreen" />
+                ) : <p className="p-5 text-sm text-slate-600">Opening notes…</p>}
+              </div>
+            )}
+          </article>
+        );
+      })}
+    </div>
+  );
 }
 
 async function downloadFile({

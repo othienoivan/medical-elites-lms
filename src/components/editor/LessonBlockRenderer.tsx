@@ -8,6 +8,12 @@ import {
 } from "../../firebase/powerPointHtmlConversion";
 import { getLessonResourceAccessUrl } from "../../firebase/lessonResourceAccess";
 import { extractReadableTextFromFile } from "../../utils/readableFileText";
+import {
+  parseLessonNoteVersions,
+  serializeLessonNoteVersions,
+  type LessonNoteAccessMode,
+  type LessonNoteVersion,
+} from "../../models/LessonNote";
 
 type Props = {
   block: LessonBlock;
@@ -144,6 +150,10 @@ export default function LessonBlockRenderer({
           uploadLabel="Upload Word Document"
           titlePlaceholder="Document title"
         />
+      )}
+
+      {block.type === "notes" && (
+        <VersionedNotesEditor block={block} onChange={onChange} />
       )}
 
       {block.type === "youtube" && (
@@ -750,6 +760,125 @@ function ResourceUploadBlock({
           Download uploaded file
         </a>
       )}
+    </div>
+  );
+}
+
+function VersionedNotesEditor({
+  block,
+  onChange,
+}: {
+  block: LessonBlock;
+  onChange: (updatedBlock: LessonBlock) => void;
+}) {
+  const versions = parseLessonNoteVersions(block.metadata?.noteVersions);
+  const [title, setTitle] = useState("");
+  const [description, setDescription] = useState("");
+  const [version, setVersion] = useState("");
+  const [accessMode, setAccessMode] = useState<LessonNoteAccessMode>("both");
+  const [published, setPublished] = useState(true);
+
+  function saveVersions(next: LessonNoteVersion[]) {
+    onChange({
+      ...block,
+      title: block.title || "Lesson Notes",
+      metadata: {
+        ...block.metadata,
+        noteVersions: serializeLessonNoteVersions(next),
+        extractedText: next.map((item) => item.extractedText || "").filter(Boolean).join("\n\n"),
+      },
+    });
+  }
+
+  function updateVersion(id: string, changes: Partial<LessonNoteVersion>) {
+    saveVersions(versions.map((item) => item.id === id ? { ...item, ...changes } : item));
+  }
+
+  const readyToUpload = title.trim() && description.trim() && version.trim();
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-2xl border border-blue-200 bg-blue-50 p-5">
+        <h3 className="text-lg font-bold text-blue-950">Upload a new notes version</h3>
+        <p className="mt-1 text-sm text-blue-800">A replacement is saved as a new version. Earlier files remain in the version history.</p>
+        <div className="mt-4 grid gap-4 md:grid-cols-2">
+          <MetadataInput label="Notes title" value={title} onChange={setTitle} />
+          <MetadataInput label="Version number" value={version} onChange={setVersion} />
+          <label className="grid gap-2 text-sm font-semibold text-slate-700 md:col-span-2">
+            Description
+            <textarea value={description} onChange={(event) => setDescription(event.target.value)} rows={3} className="rounded-xl border border-slate-300 bg-white px-4 py-3 font-normal outline-none focus:border-blue-700" />
+          </label>
+          <label className="grid gap-2 text-sm font-semibold text-slate-700">
+            Student access
+            <select value={accessMode} onChange={(event) => setAccessMode(event.target.value as LessonNoteAccessMode)} className="rounded-xl border border-slate-300 bg-white px-4 py-3 font-normal">
+              <option value="view">View online only</option>
+              <option value="download">Download only</option>
+              <option value="both">View online and download</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-3 self-end rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-semibold text-slate-700">
+            <input type="checkbox" checked={published} onChange={(event) => setPublished(event.target.checked)} />
+            Publish this version to students
+          </label>
+        </div>
+        <div className="mt-4">
+          {readyToUpload ? (
+            <FileUpload
+              folder="lesson-resources"
+              accept=".pdf,.doc,.docx,.ppt,.pptx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.ms-powerpoint,application/vnd.openxmlformats-officedocument.presentationml.presentation"
+              label={versions.length ? "Upload replacement as new version" : "Upload notes"}
+              onUploaded={async (uploaded) => {
+                let extractedText = "";
+                try {
+                  extractedText = await extractReadableTextFromFile(uploaded.file);
+                } catch (error) {
+                  console.warn("Readable text could not be extracted from the notes.", error);
+                }
+                saveVersions([...versions, {
+                  id: crypto.randomUUID(),
+                  title: title.trim(),
+                  description: description.trim(),
+                  version: version.trim(),
+                  fileName: uploaded.fileName,
+                  filePath: uploaded.filePath,
+                  downloadUrl: uploaded.downloadUrl,
+                  contentType: uploaded.contentType,
+                  size: uploaded.size,
+                  accessMode,
+                  published,
+                  uploadedAt: new Date().toISOString(),
+                  ...(extractedText ? { extractedText } : {}),
+                }]);
+                setTitle("");
+                setDescription("");
+                setVersion("");
+              }}
+            />
+          ) : (
+            <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">Enter a title, description and version number before selecting a file.</p>
+          )}
+        </div>
+      </div>
+
+      <div className="space-y-3">
+        <h3 className="font-bold text-slate-950">Saved versions ({versions.length})</h3>
+        {versions.length === 0 && <p className="text-sm text-slate-600">No notes versions uploaded yet.</p>}
+        {[...versions].reverse().map((item) => (
+          <div key={item.id} className="rounded-xl border border-slate-200 bg-white p-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <p className="font-bold text-slate-950">{item.title} · Version {item.version}</p>
+                <p className="mt-1 text-sm text-slate-600">{item.description}</p>
+                <p className="mt-1 text-xs text-slate-500">{item.fileName} · {item.accessMode === "both" ? "View and download" : item.accessMode === "view" ? "View only" : "Download only"}</p>
+              </div>
+              <label className="flex items-center gap-2 text-sm font-semibold text-slate-700">
+                <input type="checkbox" checked={item.published} onChange={(event) => updateVersion(item.id, { published: event.target.checked })} />
+                Published
+              </label>
+            </div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }

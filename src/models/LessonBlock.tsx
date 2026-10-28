@@ -9,6 +9,7 @@ export type LessonBlockType =
   | "pdf"
   | "powerpoint"
   | "document"
+  | "notes"
   | "clinical-case"
   | "drug-table"
   | "osce-station"
