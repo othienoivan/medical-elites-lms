@@ -32,6 +32,10 @@ export interface ManualMark {
 export interface QuizAttempt {
   id: string;
 
+  /** Distinguishes authenticated quiz attempts from public share-link submissions. */
+  submissionSource?: "quiz-attempt" | "shared-content";
+  sharedContentType?: "quiz" | "assessment" | "examination";
+
   programmeId?: string;
   programmeTitle?: string;
 

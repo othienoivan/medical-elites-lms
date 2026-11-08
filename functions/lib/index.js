@@ -5425,6 +5425,118 @@ exports.captureTutorLeadAndOpenContent = (0, https_1.onCall)({ region: "us-centr
     }
     return { contactId, accessToken, contentType, nicheName: link.get("nicheName"), content };
 });
+function extractCompleteSharedMcqAnswerKey(source, questionCount) {
+    if (!source.trim() || questionCount < 1)
+        return null;
+    const answers = new Map();
+    const patterns = [
+        /(?:^|\n)\s*(?:question\s*)?(\d{1,3})\s*[.):-]\s*(?:correct\s*(?:answer|option)|answer)?\s*[:=\-]?\s*\(?([A-H])\)?\b/gi,
+        /(?:^|\n)\s*(?:question\s*)?(\d{1,3})\b[^\n]{0,100}?\b(?:correct\s*(?:answer|option)|answer)\s*(?:is|:|=|-)\s*\(?([A-H])\)?\b/gi,
+    ];
+    for (const pattern of patterns) {
+        for (const match of source.matchAll(pattern)) {
+            const number = Number(match[1]);
+            const answer = String(match[2]).toUpperCase();
+            if (number < 1 || number > questionCount)
+                continue;
+            const previous = answers.get(number);
+            if (previous && previous !== answer)
+                return null;
+            answers.set(number, answer);
+        }
+    }
+    return answers.size === questionCount && Array.from({ length: questionCount }, (_, index) => answers.has(index + 1)).every(Boolean)
+        ? answers
+        : null;
+}
+async function resolveSharedExaminationMcqKey(examination, questionCount) {
+    const sections = Array.isArray(examination.get("sections"))
+        ? examination.get("sections")
+        : [];
+    const sectionTypes = sections.map(section => financeText(section.type, 40)).filter(Boolean);
+    const refs = sections.flatMap(section => Array.isArray(section.questions) ? section.questions : []);
+    if (refs.length === questionCount && sectionTypes.length > 0 && sectionTypes.every(type => type === "mcq")) {
+        const ids = refs.map(ref => financeText(ref.questionId, 180));
+        if (ids.every(Boolean)) {
+            const docs = await db.getAll(...ids.map(id => db.collection("questions").doc(id)));
+            const key = new Map();
+            docs.forEach((doc, index) => {
+                const answer = financeText(doc.get("correctAnswer"), 20).trim().toUpperCase();
+                if (/^[A-H]$/.test(answer))
+                    key.set(index + 1, answer);
+            });
+            if (key.size === questionCount)
+                return key;
+        }
+    }
+    const guide = financeText(examination.get("uploadedMarkingGuideExtractedText") ?? examination.get("generatedMarkingGuideText"), 60000);
+    return extractCompleteSharedMcqAnswerKey(guide, questionCount);
+}
+async function autoScoreSharedMcqExamination(attempt) {
+    if (!attempt.exists || attempt.get("contentType") !== "examination" || attempt.get("released") === true)
+        return attempt;
+    const snapshots = Array.isArray(attempt.get("questionSnapshot"))
+        ? attempt.get("questionSnapshot")
+        : [];
+    const allMcq = snapshots.length > 0 && snapshots.every(item => Array.isArray(item.options) && item.options.length >= 2);
+    if (!allMcq)
+        return attempt;
+    const examination = await db.collection("examinations").doc(financeText(attempt.get("resourceId"), 180)).get();
+    if (!examination.exists)
+        return attempt;
+    const answerKey = await resolveSharedExaminationMcqKey(examination, snapshots.length);
+    if (!answerKey)
+        return attempt;
+    const answers = attempt.get("answers") && typeof attempt.get("answers") === "object"
+        ? attempt.get("answers")
+        : {};
+    const configuredTotal = Math.max(1, Number(examination.get("totalMarks") ?? examination.get("targetMarks") ?? snapshots.length) || snapshots.length);
+    const explicitMarks = snapshots.map(item => Number(item.marks));
+    const hasCompleteMarks = explicitMarks.every(mark => Number.isFinite(mark) && mark > 0);
+    const weights = hasCompleteMarks ? explicitMarks : snapshots.map(() => configuredTotal / snapshots.length);
+    const totalMarks = weights.reduce((sum, mark) => sum + mark, 0);
+    const score = snapshots.reduce((sum, item, index) => {
+        const actual = financeText(answers[financeText(item.id, 180)], 20).trim().toUpperCase();
+        return sum + (actual === answerKey.get(index + 1) ? weights[index] : 0);
+    }, 0);
+    const roundedScore = Math.round(score * 100) / 100;
+    const roundedTotal = Math.round(totalMarks * 100) / 100;
+    await attempt.ref.set({
+        score: roundedScore,
+        totalMarks: roundedTotal,
+        percentage: roundedTotal > 0 ? Math.round(roundedScore / roundedTotal * 100) : 0,
+        status: "released",
+        released: true,
+        autoScored: true,
+        autoScoreMethod: "complete-mcq-answer-key",
+        feedback: "Automatically scored from the tutor's complete MCQ answer key.",
+        markedAt: firestore_1.FieldValue.serverTimestamp(),
+        releasedAt: firestore_1.FieldValue.serverTimestamp(),
+        updatedAt: firestore_1.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return attempt.ref.get();
+}
+async function finalizeSharedObjectiveAttempt(attempt) {
+    const type = financeText(attempt.get("contentType"), 40);
+    if (!attempt.exists || attempt.get("released") === true || !["quiz", "assessment"].includes(type))
+        return attempt;
+    const snapshots = Array.isArray(attempt.get("questionSnapshot"))
+        ? attempt.get("questionSnapshot")
+        : [];
+    if (snapshots.length < 1 || !snapshots.every(item => Array.isArray(item.options) && item.options.length >= 2))
+        return attempt;
+    if (!Number.isFinite(Number(attempt.get("score"))) || !Number.isFinite(Number(attempt.get("totalMarks"))))
+        return attempt;
+    await attempt.ref.set({
+        status: "released",
+        released: true,
+        autoScored: true,
+        markedAt: attempt.get("markedAt") ?? firestore_1.FieldValue.serverTimestamp(),
+        releasedAt: firestore_1.FieldValue.serverTimestamp(),
+        updatedAt: firestore_1.FieldValue.serverTimestamp(),
+    }, { merge: true });
+    return attempt.ref.get();
+}
 exports.submitTutorSharedContentAttempt = (0, https_1.onCall)({ region: "us-central1", timeoutSeconds: 60, memory: "512MiB", enforceAppCheck: false }, async (request) => {
     await consumeRateLimit(publicRequestKey(request), { scope: "shared_content_submit", limit: 40, windowSeconds: 3600 });
     const input = (request.data ?? {});
@@ -5438,35 +5550,49 @@ exports.submitTutorSharedContentAttempt = (0, https_1.onCall)({ region: "us-cent
     if (!link.exists || link.get("status") !== "active")
         throw new https_1.HttpsError("failed-precondition", "This link is no longer active.");
     const answers = (input.answers && typeof input.answers === "object" ? input.answers : {});
-    const questionSnapshot = Array.isArray(input.questionSnapshot) ? input.questionSnapshot.slice(0, 250).map((item, index) => ({ id: financeText(item.id, 180) || String(index + 1), label: financeText(item.label, 80) || String(index + 1), prompt: financeText(item.prompt, 12000), options: Array.isArray(item.options) ? item.options.slice(0, 20).map(option => financeText(option, 3000)) : [] })) : [];
+    const questionSnapshot = Array.isArray(input.questionSnapshot) ? input.questionSnapshot.slice(0, 250).map((item, index) => ({ id: financeText(item.id, 180) || String(index + 1), label: financeText(item.label, 80) || String(index + 1), prompt: financeText(item.prompt, 12000), options: Array.isArray(item.options) ? item.options.slice(0, 20).map(option => financeText(option, 3000)) : [], marks: Number.isFinite(Number(item.marks)) && Number(item.marks) > 0 ? Number(item.marks) : null })) : [];
     const type = financeText(link.get("contentType"), 40);
     let score = null;
     let totalMarks = null;
+    let allObjectiveQuestions = false;
     if (type === "quiz" || type === "assessment") {
         const quiz = await db.collection("quizzes").doc(financeText(link.get("resourceId"), 180)).get();
         const refs = Array.isArray(quiz.get("questions")) ? quiz.get("questions") : [];
-        score = 0;
-        totalMarks = 0;
+        let candidateScore = 0;
+        let candidateTotal = 0;
+        allObjectiveQuestions = refs.length > 0;
         for (const ref of refs) {
             const id = financeText(ref.questionId ?? ref.id, 180);
             const q = financeText(ref.questionId, 180) ? await db.collection("questions").doc(financeText(ref.questionId, 180)).get() : null;
             const data = q?.exists ? q.data() ?? {} : ref;
             const marks = Number(ref.marks ?? data.marks ?? 1);
-            totalMarks += marks;
             const expected = financeText(data.correctAnswer, 500).toLowerCase();
+            const options = Array.isArray(data.options) ? data.options : Array.isArray(ref.options) ? ref.options : [];
+            const questionType = financeText(data.type ?? ref.type, 40);
+            if ((questionType && questionType !== "mcq") || options.length < 2 || !expected)
+                allObjectiveQuestions = false;
+            candidateTotal += marks;
             const actual = financeText(answers[id], 500).toLowerCase();
             if (expected && actual === expected)
-                score += marks;
+                candidateScore += marks;
+        }
+        if (allObjectiveQuestions) {
+            score = candidateScore;
+            totalMarks = candidateTotal;
         }
     }
+    const objectiveResource = (type === "quiz" || type === "assessment") && allObjectiveQuestions;
     const resultToken = (0, node_crypto_1.randomUUID)() + (0, node_crypto_1.randomUUID)();
     const attemptRef = db.collection("sharedContentAttempts").doc();
     const batch = db.batch();
-    batch.set(attemptRef, { id: attemptRef.id, code, contactId, tutorId: link.get("tutorId"), assessmentGroupId: link.get("assessmentGroupId") ?? code, nicheName: link.get("nicheName"), contentType: type, resourceId: link.get("resourceId"), resourceTitle: link.get("resourceTitle"), answers, questionSnapshot, answerText: financeText(input.answerText, 60000), score, totalMarks, percentage: score != null && totalMarks ? Math.round(score / totalMarks * 100) : null, status: (type === "quiz" || type === "assessment") ? "marked" : "submitted", released: false, resultAccessTokenHash: sharedAccessHash(resultToken), submittedAt: firestore_1.FieldValue.serverTimestamp() });
+    batch.set(attemptRef, { id: attemptRef.id, code, contactId, tutorId: link.get("tutorId"), assessmentGroupId: link.get("assessmentGroupId") ?? code, nicheName: link.get("nicheName"), contentType: type, resourceId: link.get("resourceId"), resourceTitle: link.get("resourceTitle"), answers, questionSnapshot, answerText: financeText(input.answerText, 60000), score, totalMarks, percentage: score != null && totalMarks ? Math.round(score / totalMarks * 100) : null, status: objectiveResource ? "released" : "submitted", released: objectiveResource, autoScored: objectiveResource, resultAccessTokenHash: sharedAccessHash(resultToken), submittedAt: firestore_1.FieldValue.serverTimestamp(), ...(objectiveResource ? { markedAt: firestore_1.FieldValue.serverTimestamp(), releasedAt: firestore_1.FieldValue.serverTimestamp() } : {}) });
     batch.set(engagement.ref, { latestAttemptId: attemptRef.id, lastSubmissionAt: firestore_1.FieldValue.serverTimestamp() }, { merge: true });
     batch.update(link.ref, { submissionCount: firestore_1.FieldValue.increment(1), updatedAt: firestore_1.FieldValue.serverTimestamp() });
     await batch.commit();
-    return { attemptId: attemptRef.id, resultToken, released: false, status: (type === "quiz" || type === "assessment") ? "marked" : "submitted" };
+    let savedAttempt = await attemptRef.get();
+    if (type === "examination")
+        savedAttempt = await autoScoreSharedMcqExamination(savedAttempt);
+    return { ...publicSharedAttemptResult(savedAttempt), resultToken };
 });
 /** Returns only the public result state. Marks, feedback and answers remain hidden until the tutor releases them. */
 exports.getTutorSharedContentResult = (0, https_1.onCall)({ region: "us-central1", timeoutSeconds: 60, memory: "256MiB", enforceAppCheck: false }, async (request) => {
@@ -5477,9 +5603,10 @@ exports.getTutorSharedContentResult = (0, https_1.onCall)({ region: "us-central1
     const resultToken = financeText(input.resultToken, 200);
     if (!code || !attemptId || !resultToken)
         throw new https_1.HttpsError("invalid-argument", "Result access details are required.");
-    const attempt = await db.collection("sharedContentAttempts").doc(attemptId).get();
+    let attempt = await db.collection("sharedContentAttempts").doc(attemptId).get();
     if (!attempt.exists || attempt.get("code") !== code || attempt.get("resultAccessTokenHash") !== sharedAccessHash(resultToken))
         throw new https_1.HttpsError("permission-denied", "This result link is invalid or has expired.");
+    attempt = await autoScoreSharedMcqExamination(attempt);
     const type = financeText(attempt.get("contentType"), 40);
     const resourceId = financeText(attempt.get("resourceId"), 180);
     return { attempt: publicSharedAttemptResult(attempt), content: attempt.get("released") === true ? await sharedResourcePayload(type, resourceId) : null, contentType: type, nicheName: attempt.get("nicheName") };
@@ -5490,10 +5617,14 @@ exports.getTutorContentCampaigns = (0, https_1.onCall)({ region: "us-central1", 
     const tutorId = request.auth.uid;
     await assertTutorProfile(tutorId);
     const [links, contacts, attempts] = await Promise.all([db.collection("contentShareLinks").where("tutorId", "==", tutorId).get(), db.collection("tutorLeadContacts").where("tutorId", "==", tutorId).get(), db.collection("sharedContentAttempts").where("tutorId", "==", tutorId).get()]);
-    const examinationIds = [...new Set(attempts.docs.filter(doc => doc.get("contentType") === "examination").map(doc => financeText(doc.get("resourceId"), 180)).filter(Boolean))];
+    const normalizedAttempts = await Promise.all(attempts.docs.map(async (attempt) => {
+        const objective = await finalizeSharedObjectiveAttempt(attempt);
+        return autoScoreSharedMcqExamination(objective);
+    }));
+    const examinationIds = [...new Set(normalizedAttempts.filter(doc => doc.get("contentType") === "examination").map(doc => financeText(doc.get("resourceId"), 180)).filter(Boolean))];
     const examinationDocs = await Promise.all(examinationIds.map(id => db.collection("examinations").doc(id).get()));
     const examinationText = new Map(examinationDocs.filter(doc => doc.exists).map(doc => [doc.id, financeText(doc.get("uploadedExamExtractedText"), 60000)]));
-    return { links: links.docs.map(doc => ({ id: doc.id, ...doc.data() })), contacts: contacts.docs.map(doc => ({ id: doc.id, ...doc.data() })), attempts: attempts.docs.map(doc => ({ id: doc.id, ...doc.data(), examinationText: examinationText.get(financeText(doc.get("resourceId"), 180)) || "" })) };
+    return { links: links.docs.map(doc => ({ id: doc.id, ...doc.data() })), contacts: contacts.docs.map(doc => ({ id: doc.id, ...doc.data() })), attempts: normalizedAttempts.map(doc => ({ id: doc.id, ...doc.data(), examinationText: examinationText.get(financeText(doc.get("resourceId"), 180)) || "" })) };
 });
 /** Creates a reviewable AI marking draft for a guest examination. The tutor must still save the mark manually. */
 exports.aiMarkTutorSharedContentAttempt = (0, https_1.onCall)({ region: "us-central1", timeoutSeconds: 540, memory: "1GiB", secrets: [OPENAI_API_KEY], enforceAppCheck: false }, async (request) => {

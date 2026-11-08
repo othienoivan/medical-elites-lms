@@ -7,38 +7,93 @@ import {
   Users,
   XCircle,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import TutorLayout from "../components/layout/TutorLayout";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import useTutorQuizAttempts from "../hooks/useTutorQuizAttempts";
+import { getContentCampaigns } from "../firebase/contentShareLinks";
+import type { QuizAttempt } from "../models/QuizAttempt";
 
 type StatusFilter = "all" | "passed" | "failed";
 
 export default function SubmissionInboxPage() {
   const navigate = useNavigate();
   const { attempts, loading, error, reload } = useTutorQuizAttempts();
+  const [sharedAttempts, setSharedAttempts] = useState<QuizAttempt[]>([]);
+  const [sharedLoading, setSharedLoading] = useState(true);
+  const [sharedError, setSharedError] = useState("");
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
   const [cohortFilter, setCohortFilter] = useState("all");
 
+  async function loadSharedAttempts() {
+    try {
+      setSharedLoading(true);
+      setSharedError("");
+      const data = await getContentCampaigns();
+      const contacts = new Map(data.contacts.map(contact => [String(contact.id), contact]));
+      setSharedAttempts(data.attempts.map((attempt) => {
+        const contact = contacts.get(String(attempt.contactId));
+        const score = attempt.score == null ? 0 : Number(attempt.score);
+        const totalMarks = attempt.totalMarks == null ? 0 : Number(attempt.totalMarks);
+        const percentage = attempt.percentage == null ? 0 : Number(attempt.percentage);
+        return {
+          id: String(attempt.id),
+          submissionSource: "shared-content",
+          sharedContentType: String(attempt.contentType) as QuizAttempt["sharedContentType"],
+          quizId: String(attempt.resourceId || ""),
+          quizTitle: String(attempt.resourceTitle || "Shared assessment"),
+          studentId: String(attempt.contactId || ""),
+          studentName: String(contact?.fullName || contact?.email || "Guest learner"),
+          assessmentGroupId: String(attempt.assessmentGroupId || attempt.code || "shared"),
+          registrationLinkName: String(attempt.nicheName || "Public share link"),
+          classInstitutionName: String(contact?.institutionName || ""),
+          startedAt: sharedAttemptDate(attempt.submittedAt),
+          submittedAt: sharedAttemptDate(attempt.submittedAt),
+          durationSeconds: 0,
+          answers: [],
+          score,
+          totalMarks,
+          percentage,
+          passed: Number.isFinite(percentage) && percentage >= 50,
+          completed: true,
+          released: attempt.released === true,
+        } satisfies QuizAttempt;
+      }));
+    } catch (cause) {
+      console.error("Failed to load shared-content submissions:", cause);
+      setSharedError("Shared-link submissions could not be loaded.");
+    } finally {
+      setSharedLoading(false);
+    }
+  }
+
+  useEffect(() => { void loadSharedAttempts(); }, []);
+
+  const allAttempts = useMemo(() => [...attempts, ...sharedAttempts].sort((a, b) => {
+    const aTime = a.submittedAt instanceof Date ? a.submittedAt.getTime() : 0;
+    const bTime = b.submittedAt instanceof Date ? b.submittedAt.getTime() : 0;
+    return bTime - aTime;
+  }), [attempts, sharedAttempts]);
+
   const cohorts = useMemo(() => {
     const values = new Map<string, string>();
-    attempts.forEach((attempt) => {
+    allAttempts.forEach((attempt) => {
       const id = attempt.assessmentGroupId || attempt.studentGroupId || attempt.registrationLinkId || "legacy";
       const label = attempt.registrationLinkName || attempt.classInstitutionName || (id === "legacy" ? "Legacy / ungrouped" : id);
       values.set(id, label);
     });
     return [...values.entries()].sort((a, b) => a[1].localeCompare(b[1]));
-  }, [attempts]);
+  }, [allAttempts]);
 
   const filteredAttempts = useMemo(() => {
     const keyword = search.trim().toLowerCase();
 
-    return attempts.filter((attempt) => {
+    return allAttempts.filter((attempt) => {
       const matchesSearch =
         (attempt.studentName ?? "Unknown student")
           .toLowerCase()
@@ -47,20 +102,21 @@ export default function SubmissionInboxPage() {
           .toLowerCase()
           .includes(keyword);
 
+      const hasScore = attempt.totalMarks > 0;
       const matchesStatus =
         statusFilter === "all" ||
-        (statusFilter === "passed" && attempt.passed) ||
-        (statusFilter === "failed" && !attempt.passed);
+        (statusFilter === "passed" && hasScore && attempt.passed) ||
+        (statusFilter === "failed" && hasScore && !attempt.passed);
 
       const cohortId = attempt.assessmentGroupId || attempt.studentGroupId || attempt.registrationLinkId || "legacy";
       const matchesCohort = cohortFilter === "all" || cohortId === cohortFilter;
 
       return matchesSearch && matchesStatus && matchesCohort;
     });
-  }, [attempts, cohortFilter, search, statusFilter]);
+  }, [allAttempts, cohortFilter, search, statusFilter]);
 
-  const passed = filteredAttempts.filter((attempt) => attempt.passed).length;
-  const failed = filteredAttempts.length - passed;
+  const passed = filteredAttempts.filter((attempt) => attempt.totalMarks > 0 && attempt.passed).length;
+  const failed = filteredAttempts.filter((attempt) => attempt.totalMarks > 0 && !attempt.passed).length;
   const needsReview = filteredAttempts.filter((attempt) => !attempt.released).length;
 
   return (
@@ -84,11 +140,11 @@ export default function SubmissionInboxPage() {
         <StatCard title="Needs Review" value={needsReview} icon={Edit} />
       </section>
 
-      {error && (
+      {(error || sharedError) && (
         <Card className="mb-6 border border-red-200 bg-red-50 text-red-700">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <span>{error}</span>
-            <Button variant="outline" onClick={() => void reload()}>Retry</Button>
+            <span>{[error, sharedError].filter(Boolean).join(" ")}</span>
+            <Button variant="outline" onClick={() => { void reload(); void loadSharedAttempts(); }}>Retry</Button>
           </div>
         </Card>
       )}
@@ -124,7 +180,7 @@ export default function SubmissionInboxPage() {
         </div>
       </section>
 
-      {loading ? (
+      {loading || sharedLoading ? (
         <Card>Loading submissions...</Card>
       ) : filteredAttempts.length === 0 ? (
         <Card className="text-center">
@@ -180,14 +236,20 @@ export default function SubmissionInboxPage() {
                     </td>
 
                     <td className="p-3 font-semibold text-blue-700">
-                      {attempt.score}/{attempt.totalMarks}
+                      {attempt.submissionSource === "shared-content" && attempt.totalMarks <= 0
+                        ? "Awaiting marking"
+                        : `${attempt.score}/${attempt.totalMarks}`}
                     </td>
 
                     <td className="p-3">
                       {attempt.released ? (
                         <span className="inline-flex items-center gap-2 rounded-full bg-blue-100 px-3 py-1 text-sm font-semibold text-blue-700">
                           <CheckCircle size={16} />
-                          Marked
+                          {attempt.submissionSource === "shared-content" ? "Result released" : "Marked"}
+                        </span>
+                      ) : attempt.submissionSource === "shared-content" ? (
+                        <span className="inline-flex items-center gap-2 rounded-full bg-amber-100 px-3 py-1 text-sm font-semibold text-amber-800">
+                          <Clock size={16} /> Awaiting review
                         </span>
                       ) : attempt.passed ? (
                         <StatusBadge passed />
@@ -199,12 +261,15 @@ export default function SubmissionInboxPage() {
                     <td className="p-3">
                       <Button
                         variant="outline"
-                        onClick={() =>
-                          navigate(`/tutor/submissions/${attempt.id}/mark`)
+                        onClick={() => attempt.submissionSource === "shared-content"
+                          ? navigate(`/tutor/content-campaign-results?attempt=${encodeURIComponent(attempt.id)}`)
+                          : navigate(`/tutor/submissions/${attempt.id}/mark`)
                         }
                       >
                         <Edit size={16} />
-                        {attempt.released ? "Remark" : "Mark"}
+                        {attempt.submissionSource === "shared-content"
+                          ? (attempt.released ? "Review" : "Open submission")
+                          : (attempt.released ? "Remark" : "Mark")}
                       </Button>
                     </td>
                   </tr>
@@ -238,6 +303,19 @@ function formatDate(value: unknown) {
   }
 
   return "-";
+}
+
+function sharedAttemptDate(value: unknown): Date {
+  if (value instanceof Date) return value;
+  if (value && typeof value === "object" && "toDate" in value && typeof (value as {toDate?:unknown}).toDate === "function") {
+    return (value as {toDate:()=>Date}).toDate();
+  }
+  if (value && typeof value === "object") {
+    const seconds = Number((value as {seconds?:unknown;_seconds?:unknown}).seconds ?? (value as {_seconds?:unknown})._seconds);
+    if (Number.isFinite(seconds)) return new Date(seconds * 1000);
+  }
+  const parsed = new Date(String(value || 0));
+  return Number.isNaN(parsed.getTime()) ? new Date(0) : parsed;
 }
 
 function StatusBadge({ passed }: { passed: boolean }) {

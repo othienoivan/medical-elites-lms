@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import TutorLayout from "../components/layout/TutorLayout";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
@@ -8,12 +9,13 @@ import { onlineExamAnswerKey, onlineExamQuestionLabel, parseOnlineExamination } 
 type Attempt = Record<string, unknown>;
 
 export default function TutorContentCampaignResultsPage() {
+  const [searchParams] = useSearchParams();
   const [data, setData] = useState<ContentCampaignData>({ links: [], contacts: [], attempts: [] });
   const [selected, setSelected] = useState("all");
   const [selectedAttempt, setSelectedAttempt] = useState<Attempt | null>(null);
   const [saving, setSaving] = useState("");
   const [error, setError] = useState("");
-  async function load() { const next = await getContentCampaigns(); setData(next); setSelectedAttempt(current => current ? next.attempts.find(item => String(item.id) === String(current.id)) ?? null : null); }
+  async function load() { const next = await getContentCampaigns(); setData(next); const requestedAttempt=searchParams.get("attempt"); setSelectedAttempt(current => {const target=current?String(current.id):requestedAttempt;return target?next.attempts.find(item => String(item.id) === target) ?? null:null}); }
   useEffect(() => { void load().catch(() => setError("Campaign results could not be loaded.")); }, []);
   const contacts = useMemo(() => new Map(data.contacts.map(item => [String(item.id), item])), [data.contacts]);
   const filtered = useMemo(() => data.attempts.filter(item => selected === "all" || String(item.assessmentGroupId) === selected), [data.attempts, selected]);
