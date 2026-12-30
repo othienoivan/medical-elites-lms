@@ -10,7 +10,8 @@ import {
   Send,
   Sparkles,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useLocation } from "react-router-dom";
 
 import TutorLayout from "../components/layout/TutorLayout";
 import Button from "../components/ui/Button";
@@ -95,6 +96,8 @@ const tutorTemplates: Array<{
 
 export default function AiAssistantPage() {
   const { userProfile } = useAuth();
+  const location = useLocation();
+  const lessonContext = typeof location.state?.lessonContext === "string" ? location.state.lessonContext.slice(0, 12000) : "";
   const isTutor = userProfile?.role === "tutor" || userProfile?.role === "admin";
   const templates = useMemo(
     () => (isTutor ? tutorTemplates : studentTemplates),
@@ -102,16 +105,35 @@ export default function AiAssistantPage() {
   );
 
   const [mode, setMode] = useState<AiAssistantMode>(templates[0].mode);
-  const [prompt, setPrompt] = useState(templates[0].prompt);
-  const [context, setContext] = useState("");
+  const [prompt, setPrompt] = useState(lessonContext ? "Explain the key concepts in this lesson and help me revise its learning objectives." : templates[0].prompt);
+  const [context, setContext] = useState(lessonContext);
   const [response, setResponse] = useState("");
+  const [history, setHistory] = useState<Array<{ role: "user" | "assistant"; content: string }>>([]);
+  const [model, setModel] = useState("");
+  const [version, setVersion] = useState("");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!templates.some(template => template.mode === mode)) {
+      setMode(templates[0].mode);
+      setPrompt(templates[0].prompt);
+      setHistory([]);
+      setResponse("");
+      setContext("");
+      setModel("");
+      setVersion("");
+    }
+  }, [templates, mode]);
 
   function chooseTemplate(template: (typeof templates)[number]) {
     setMode(template.mode);
     setPrompt(template.prompt);
     setResponse("");
+    setHistory([]);
+    setContext("");
+    setModel("");
+    setVersion("");
     setError(null);
   }
 
@@ -124,17 +146,21 @@ export default function AiAssistantPage() {
     try {
       setLoading(true);
       setError(null);
-      const result = await generateAiResponse({ mode, prompt, context });
+      const result = await generateAiResponse({ mode, prompt, context, history });
       setResponse(result.text);
+      setModel(result.model || "");
+      setVersion(result.aiVersion || "");
+      setHistory(previous => [...previous, { role: "user" as const, content: prompt }, { role: "assistant" as const, content: result.text }].slice(-6));
+      setPrompt("");
     } catch (caughtError) {
-      console.error("AI request failed:", caughtError);
+
       const message =
         caughtError instanceof Error
           ? caughtError.message
           : "The AI assistant could not complete the request.";
       setError(
         message.includes("not-found") || message.includes("UNAVAILABLE")
-          ? "The AI service is not deployed yet. Deploy the Firebase function and configure the OPENAI_API_KEY secret."
+          ? "Medi is temporarily unavailable. Try again later or contact support."
           : message
       );
     } finally {
@@ -169,6 +195,7 @@ export default function AiAssistantPage() {
               key={template.mode}
               type="button"
               onClick={() => chooseTemplate(template)}
+              disabled={loading}
               className={`rounded-2xl border p-5 text-left transition hover:-translate-y-1 hover:shadow-lg ${
                 selected
                   ? "border-blue-600 bg-blue-50 ring-2 ring-blue-200"
@@ -187,7 +214,7 @@ export default function AiAssistantPage() {
         <Card>
           <h2 className="text-xl font-bold text-slate-950">Your request</h2>
           <p className="mt-1 text-sm text-slate-600">
-            Do not include patient names, phone numbers, addresses, hospital numbers, or other identifying information.
+            Requests and recent conversation are sent to the AI provider. Do not include patient names, phone numbers, addresses, hospital numbers, or other identifying information.
           </p>
 
           <label className="mt-6 block">
@@ -199,7 +226,9 @@ export default function AiAssistantPage() {
               onChange={(event) => setPrompt(event.target.value)}
               rows={10}
               className="w-full rounded-2xl border border-slate-300 p-4 outline-none focus:border-blue-600"
-              placeholder="Ask the AI assistant..."
+              placeholder={history.length ? "Ask a follow-up question…" : "Ask the AI assistant…"}
+              disabled={loading}
+              maxLength={12000}
             />
           </label>
 
@@ -213,6 +242,8 @@ export default function AiAssistantPage() {
               rows={5}
               className="w-full rounded-2xl border border-slate-300 p-4 outline-none focus:border-blue-600"
               placeholder="Paste anonymized notes, learning objectives, questions, or class data."
+              disabled={loading}
+              maxLength={45000}
             />
           </label>
 
@@ -228,8 +259,10 @@ export default function AiAssistantPage() {
             ) : (
               <Send size={18} />
             )}
-            {loading ? "Generating..." : "Generate with AI"}
+            {loading ? "Generating..." : history.length ? "Ask follow-up" : "Generate with AI"}
           </Button>
+          {history.length > 0 && <Button className="mt-5 ml-2" variant="outline" disabled={loading} onClick={() => { setHistory([]); setResponse(""); setContext(""); setPrompt(templates.find(template => template.mode === mode)?.prompt || ""); setModel(""); setVersion(""); setError(null); }}>New conversation</Button>}
+          {history.length > 0 && <p className="mt-3 text-xs text-slate-500">Recent messages are used for follow-up questions in this session.</p>}
         </Card>
 
         <Card>
@@ -237,7 +270,7 @@ export default function AiAssistantPage() {
             <div>
               <h2 className="text-xl font-bold text-slate-950">AI response</h2>
               <p className="mt-1 text-sm text-slate-600">
-                AI output may contain errors. Verify clinical and academic content before use.
+                AI output may contain errors. Verify clinical and academic content before use. {model && <span className="block mt-1 font-medium">{version ? `Medi ${version} · ` : ""}{model}</span>}
               </p>
             </div>
             <Button

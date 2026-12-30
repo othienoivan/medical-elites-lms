@@ -9,6 +9,7 @@ export type PlatformOverviewSnapshot = {
   programmes: number; courseUnits: number; modules: number; lessons: number; quizzes: number;
   marketplaceProducts: number; fulfilledOrders: number; grossCommerceRevenue: number; currency: string;
   supportOpen: number; aiRequests: number; notifications: number;
+  aiUsage?: { tokens: number; estimatedCostUsd: number; costedRequests: number; byModel: Array<{ model: string; requests: number; tokens: number; estimatedCostUsd: number; costedRequests: number }> };
   recentActivity: Array<{ id: string; title: string; detail: string; createdAt?: string | null }>;
 };
 
