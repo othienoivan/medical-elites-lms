@@ -1,4 +1,4 @@
-const CACHE = "medical-elites-v3-route-recovery-20261014-brand-20261231-student-v2";
+const CACHE = "medical-elites-v3-route-recovery-20261014-brand-20261231-student-v2-tutor-v3";
 const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/favicon.svg", "/brand/medical-elites-emblem.svg", "/brand/icon-192.png", "/brand/icon-512.png", "/brand/icon-maskable-512.png", "/brand/apple-touch-icon.png"];
 
 self.addEventListener("install", (event) => {

@@ -58,19 +58,19 @@ export default function LessonManagerPage() {
       title="Lesson Manager"
       subtitle="View, create and manage lessons across modules."
     >
-      <section className="mb-8 rounded-3xl bg-gradient-to-r from-blue-700 to-indigo-700 p-8 text-white">
+      <section className="mb-8 rounded-2xl border-t-2 border-brand-gold bg-brand-secondary p-8 text-white">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="text-3xl font-bold">Lesson Workspace</h2>
 
-            <p className="mt-2 max-w-3xl text-blue-100">
+            <p className="mt-2 max-w-3xl text-slate-200">
               Build structured lessons using rich blocks, previews and module-based organisation.
             </p>
           </div>
 
           <div className="flex flex-wrap gap-3">
             <Button
-              className="bg-white text-blue-700 hover:bg-blue-50"
+              className="border-white bg-white text-brand-navy hover:border-white hover:bg-slate-100"
               onClick={() => navigate("/tutor/lessons/new")}
             >
               <Plus size={18} />
@@ -83,8 +83,8 @@ export default function LessonManagerPage() {
 
       <section className="mb-8 grid gap-4 md:grid-cols-3">
         <StatCard title="Modules" value={loading ? "..." : modules.length} icon={Layers} />
-        <StatCard title="Lessons" value="Grouped" icon={BookOpen} />
-        <StatCard title="Builder" value="Active" icon={Edit} />
+        <StatCard title="Course units" value={loading ? "…" : courseUnits.length} icon={BookOpen} />
+        <StatCard title="Modules shown" value={loading ? "…" : visibleModules.length} icon={Edit} />
       </section>
 
       <section className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
@@ -100,7 +100,7 @@ export default function LessonManagerPage() {
             aria-label="Filter lessons by course unit"
             value={courseUnitFilter}
             onChange={(event) => setCourseUnitFilter(event.target.value)}
-            className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 outline-none focus:border-blue-700 md:max-w-xs"
+            className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 outline-none focus:border-brand-primary md:max-w-xs"
           >
             <option value="all">All course units</option>
             {courseUnits.map((courseUnit) => (
@@ -116,8 +116,8 @@ export default function LessonManagerPage() {
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search lessons..."
-              className="w-full rounded-xl border border-slate-300 py-3 pl-11 pr-4 outline-none focus:border-blue-700"
+              aria-label="Search lessons" placeholder="Search lessons..."
+              className="w-full rounded-xl border border-slate-300 py-3 pl-11 pr-4 outline-none focus:border-brand-primary"
             />
           </div>
         </div>
@@ -335,12 +335,12 @@ function ModuleLessonsCard({
       ) : (
         <div>
           <div className="mb-5 border-b border-slate-200 pb-4">
-            <p className="text-sm font-semibold text-blue-700">
-              {orderedLessons[0]?.courseUnitTitle || "Course Unit"}
+            <p className="text-sm font-semibold text-brand-link">
+              {module.courseUnitTitle || orderedLessons[0]?.courseUnitTitle || "Course Unit"}
             </p>
 
             <h2 className="mt-1 text-xl font-bold text-slate-950">
-              {orderedLessons[0]?.moduleTitle || "Module"}
+              {module.title || orderedLessons[0]?.moduleTitle || "Module"}
             </h2>
 
             <p className="mt-1 text-sm text-slate-500">
@@ -356,7 +356,7 @@ function ModuleLessonsCard({
               >
                 <div className="flex flex-wrap gap-2">
                   <Badge>Lesson {lesson.order}</Badge>
-                  <Badge>{lesson.isPublished === true || lesson.published === true ? "Published" : "Draft"}</Badge>
+                  <Badge published={lesson.isPublished === true || lesson.published === true}>{lesson.isPublished === true || lesson.published === true ? "Published" : "Draft"}</Badge>
                   <button type="button" disabled={moving || orderedLessons.findIndex(item=>item.id===lesson.id)===0} onClick={()=>void moveLesson(lesson.id,-1)} className="rounded-lg border bg-white p-1.5 disabled:opacity-30" title="Move lesson earlier"><ArrowUp size={16}/></button>
                   <button type="button" disabled={moving || orderedLessons.findIndex(item=>item.id===lesson.id)===orderedLessons.length-1} onClick={()=>void moveLesson(lesson.id,1)} className="rounded-lg border bg-white p-1.5 disabled:opacity-30" title="Move lesson later"><ArrowDown size={16}/></button>
                 </div>
@@ -382,7 +382,7 @@ function ModuleLessonsCard({
                 </div>
 
                 {editingLessonId === lesson.id && (
-                  <div className="mt-6 rounded-2xl border border-blue-200 bg-white p-4 shadow-sm sm:p-5">
+                  <div className="mt-6 rounded-2xl border border-brand-border bg-white p-4 shadow-sm sm:p-5">
                     <div className="flex items-start justify-between gap-4">
                       <div>
                         <h4 className="font-bold text-slate-950">Edit Lesson Details</h4>
@@ -401,7 +401,7 @@ function ModuleLessonsCard({
                           min={1}
                           value={editForm.order}
                           onChange={(event) => setEditForm((current) => ({ ...current, order: Math.max(1, Number(event.target.value || 1)) }))}
-                          className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-blue-600"
+                          className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-brand-primary"
                         />
                       </label>
 
@@ -410,7 +410,7 @@ function ModuleLessonsCard({
                         <select
                           value={editForm.status}
                           onChange={(event) => setEditForm((current) => ({ ...current, status: event.target.value as "draft" | "published" | "unpublished" }))}
-                          className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-blue-600"
+                          className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-brand-primary"
                         >
                           <option value="draft">Draft</option>
                           <option value="published">Published</option>
@@ -423,7 +423,7 @@ function ModuleLessonsCard({
                         <input
                           value={editForm.title}
                           onChange={(event) => setEditForm((current) => ({ ...current, title: event.target.value }))}
-                          className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-blue-600"
+                          className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-brand-primary"
                           placeholder="Lesson title"
                         />
                       </label>
@@ -433,7 +433,7 @@ function ModuleLessonsCard({
                         <select
                           value={editForm.moduleId}
                           onChange={(event) => setEditForm((current) => ({ ...current, moduleId: event.target.value }))}
-                          className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-blue-600"
+                          className="mt-2 w-full rounded-xl border border-slate-300 px-4 py-3 outline-none focus:border-brand-primary"
                         >
                           {modules.map((item) => (
                             <option key={item.id} value={item.id}>
@@ -520,15 +520,15 @@ function StatCard({
           <p className="mt-2 text-2xl font-bold text-slate-950">{value}</p>
         </div>
 
-        <Icon size={36} className="text-blue-700" />
+        <Icon size={36} className="text-brand-link" />
       </div>
     </Card>
   );
 }
 
-function Badge({ children }: { children: React.ReactNode }) {
+function Badge({ children, published }: { children: React.ReactNode; published?: boolean }) {
   return (
-    <span className="rounded-full bg-blue-100 px-3 py-1 text-sm font-semibold text-blue-800">
+    <span className={`rounded-full px-3 py-1 text-sm font-semibold ${published ? "bg-brand-soft text-brand-link" : "bg-slate-100 text-slate-700"}`}>
       {children}
     </span>
   );

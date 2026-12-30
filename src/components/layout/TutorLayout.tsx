@@ -23,6 +23,7 @@ import {
   PlusCircle,
   Presentation,
   Settings,
+  Search,
   Sparkles,
   Stethoscope,
   Trophy,
@@ -186,6 +187,12 @@ const breadcrumbLabels: Record<string, string> = {
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const navigate = useNavigate();
+  const [navigationSearch, setNavigationSearch] = useState("");
+  const term = navigationSearch.trim().toLowerCase();
+  const visibleGroups = navigationGroups.map(group => ({
+    ...group,
+    items: group.items.filter(item => !term || item.name.toLowerCase().includes(term) || group.title.toLowerCase().includes(term)),
+  })).filter(group => group.items.length);
 
   async function handleLogout() {
     await logoutUser();
@@ -201,8 +208,10 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         </Link>
       </div>
 
-      <nav className="flex-1 space-y-6 overflow-y-auto p-4">
-        {navigationGroups.map((group) => (
+      <div className="px-4 pt-4"><label className="relative block"><Search size={16} className="pointer-events-none absolute left-3 top-3 text-slate-300" /><input aria-label="Find tutor tools" placeholder="Find a tool…" value={navigationSearch} onChange={event => setNavigationSearch(event.target.value)} className="w-full rounded-xl border border-white/20 bg-white/10 py-2.5 pl-9 pr-3 text-sm text-white placeholder:text-slate-300" /></label></div>
+      <nav aria-label="Tutor tools" className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
+        {!visibleGroups.length && <p role="status" className="px-3 text-sm text-slate-300">No tools match your search.</p>}
+        {visibleGroups.map((group) => (
           <div key={group.title}>
             <p className="mb-2 px-3 text-xs font-bold uppercase tracking-wider text-slate-400">
               {group.title}
@@ -251,14 +260,14 @@ export default function TutorLayout({ title, subtitle, children }: Props) {
 
   const segments = location.pathname.split("/").filter(Boolean).slice(1);
   const breadcrumbItems = segments
-    .filter((segment) => !/^[A-Za-z0-9_-]{18,}$/.test(segment))
     .map((segment, index) => ({
       label: breadcrumbLabels[segment] ?? segment.replaceAll("-", " "),
       path: `/tutor/${segments.slice(0, index + 1).join("/")}`,
-    }));
+      segment,
+    })).filter(item => !/^[A-Za-z0-9_-]{18,}$/.test(item.segment));
 
   return (
-    <div className="min-h-screen bg-slate-100">
+    <div className="min-h-screen bg-brand-canvas">
       <div className="flex min-h-screen">
         <aside className="sticky top-0 hidden h-screen w-72 shrink-0 overflow-y-auto lg:block">
           <Sidebar />
@@ -289,33 +298,33 @@ export default function TutorLayout({ title, subtitle, children }: Props) {
         <main id="main-content" className="min-w-0 flex-1">
           <header className="sticky top-0 z-30 border-b bg-white/95 px-4 py-3 backdrop-blur sm:px-6 sm:py-4 lg:px-10">
             <div className="mx-auto max-w-[1600px]">
-              <div className="flex items-center justify-between gap-4">
+              <div className="flex items-center justify-between gap-2 sm:gap-4">
                 <div className="flex min-w-0 items-center gap-3">
                   <button
                     type="button"
-                    aria-label="Open tutor navigation"
+                    aria-label="Open tutor navigation" aria-expanded={mobileMenuOpen}
                     onClick={() => setMobileMenuOpen(true)}
-                    className="rounded-xl border border-slate-200 p-2.5 text-slate-700 hover:bg-slate-50 lg:hidden"
+                    className="shrink-0 rounded-xl border border-slate-200 p-2.5 text-brand-link hover:bg-brand-soft lg:hidden"
                   >
                     <Menu size={22} />
                   </button>
 
                   <div className="min-w-0">
-                    <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 overflow-hidden text-sm text-slate-500">
-                      <Link to="/tutor" className="font-medium hover:text-blue-700">Dashboard</Link>
+                    <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1 overflow-hidden text-sm text-slate-500 sm:flex">
+                      <Link to="/tutor" className="font-medium hover:text-brand-link">Dashboard</Link>
                       {breadcrumbItems.map((item, index) => (
                         <span key={`${item.path}-${index}`} className="flex items-center gap-1">
                           <ChevronRight size={14} aria-hidden="true" />
                           {index === breadcrumbItems.length - 1 ? (
                             <span className="capitalize text-slate-700">{item.label}</span>
                           ) : (
-                            <Link to={item.path} className="capitalize hover:text-blue-700">{item.label}</Link>
+                            <Link to={item.path} className="capitalize hover:text-brand-link">{item.label}</Link>
                           )}
                         </span>
                       ))}
                     </nav>
 
-                    <h1 className="mt-0.5 truncate text-lg font-bold text-slate-950 sm:text-2xl">{title}</h1>
+                    <h1 className="hidden mt-0.5 truncate text-lg font-bold text-brand-navy sm:block sm:text-2xl">{title}</h1>
                     {subtitle && <p className="mt-1 hidden max-w-3xl text-sm text-slate-600 sm:block">{subtitle}</p>}
                   </div>
                 </div>
@@ -325,9 +334,9 @@ export default function TutorLayout({ title, subtitle, children }: Props) {
             </div>
           </header>
 
-          <section className="mx-auto max-w-[1600px] p-3 pb-24 sm:p-6 sm:pb-24 lg:p-10 lg:pb-10">{children}</section>
+          <section className="mx-auto max-w-[1600px] p-4 pb-[calc(6rem+env(safe-area-inset-bottom))] sm:p-6 sm:pb-24 lg:p-8 lg:pb-10"><h1 className="mb-4 text-xl font-bold text-brand-navy sm:hidden">{title}</h1>{children}</section>
 
-          <nav aria-label="Tutor mobile navigation" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t bg-white px-2 py-2 shadow-2xl lg:hidden">
+          <nav aria-label="Tutor mobile navigation" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-4 border-t bg-white px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shadow-2xl lg:hidden">
             {[
               { name: "Home", path: "/tutor", icon: Home },
               { name: "Teach", path: "/tutor/course-units", icon: BookOpen },
