@@ -7,6 +7,7 @@ import { onDocumentUpdated, onDocumentWritten } from "firebase-functions/v2/fire
 import { onObjectDeleted, onObjectFinalized } from "firebase-functions/v2/storage";
 import { defineSecret } from "firebase-functions/params";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { lessonNoteAccess } from "./lessonNoteAccess";
 
 export { getInstitutionTutorMemberships, setInstitutionTutorAccess, removeTutorFromInstitution } from "./institutionTutors";
 
@@ -1918,6 +1919,7 @@ export const getLessonResourceAccessUrl = onCall(
     const filePath = financeText(data.filePath, 1000).replace(/^\/+/, "");
     const lessonId = financeText(data.lessonId, 180);
     const requestedCourseUnitId = financeText(data.courseUnitId, 180);
+    const disposition = financeText(data.disposition, 20) === "attachment" ? "attachment" : "inline";
     if (!filePath || filePath.includes("..")) throw new HttpsError("invalid-argument", "A valid lesson resource path is required.");
 
     const bucket = getStorage().bucket();
@@ -1945,14 +1947,28 @@ export const getLessonResourceAccessUrl = onCall(
       if (!lesson?.exists) throw new HttpsError("permission-denied", "This resource is not attached to an available lesson.");
       if (!courseUnitId) throw new HttpsError("failed-precondition", "This resource is missing its course-unit access metadata.");
       if (metadataLessonId && metadataLessonId !== lessonId) throw new HttpsError("permission-denied", "Resource lesson metadata does not match this lesson.");
-      const attachedToLesson = lessonReferencesFilePath(lessonData, filePath)
+      const noteAccess = lessonNoteAccess(lessonData, filePath, disposition);
+      if (noteAccess === "denied") throw new HttpsError("permission-denied", "This notes version is not available for the requested action.");
+      if (noteAccess === "allowed") {
+        // Versioned notes are attached by the trusted lesson record, not by a
+        // caller-supplied course identifier or an arbitrary storage URL.
+        if (!lessonCourseUnitId) throw new HttpsError("failed-precondition", "This notes version is missing its lesson course-unit link.");
+        const lessonTenantId = financeText(lessonData.tenantId, 180) || financeText(lessonData.institutionId, 180);
+        const objectTenantId = financeText(objectMetadata.tenantId, 180) || financeText(objectMetadata.institutionId, 180);
+        if (lessonTenantId && objectTenantId && lessonTenantId !== objectTenantId) {
+          throw new HttpsError("permission-denied", "Resource institution metadata does not match this lesson.");
+        }
+        if (metadataCourseUnitId && metadataCourseUnitId !== lessonCourseUnitId) {
+          throw new HttpsError("permission-denied", "Resource course-unit metadata does not match this lesson.");
+        }
+      }
+      const attachedToLesson = noteAccess === "allowed" || lessonReferencesFilePath(lessonData, filePath)
         || (metadataLessonId === lessonId && (!metadataCourseUnitId || metadataCourseUnitId === courseUnitId));
       if (!attachedToLesson) throw new HttpsError("permission-denied", "This resource is not attached to the requested lesson.");
       authorized = await userHasCourseAccess(uid, courseUnitId);
     }
     if (!authorized) throw new HttpsError("permission-denied", "You do not have access to this lesson resource.");
 
-    const disposition = financeText(data.disposition, 20) === "attachment" ? "attachment" : "inline";
     const fileName = safeResourceFileName(data.fileName || metadata.name?.split("/").pop());
     const expiresAt = Date.now() + 15 * 60 * 1000;
     const [url] = await file.getSignedUrl({

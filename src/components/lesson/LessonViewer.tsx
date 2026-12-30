@@ -497,46 +497,61 @@ function VersionedNotesViewer({
   courseUnitId?: string;
 }) {
   const [openVersionId, setOpenVersionId] = useState<string | null>(null);
-  const [viewUrl, setViewUrl] = useState("");
-  const [viewError, setViewError] = useState("");
+  const [viewResult, setViewResult] = useState<{ id: string; url?: string; error?: string } | null>(null);
+  const [downloading, setDownloading] = useState<Record<string, boolean>>({});
+  const [downloadErrors, setDownloadErrors] = useState<Record<string, string>>({});
   const selected = versions.find((item) => item.id === openVersionId);
+  const viewUrl = viewResult?.id === selected?.id ? viewResult?.url : undefined;
+  const viewError = viewResult?.id === selected?.id ? viewResult?.error : undefined;
 
   useEffect(() => {
     let active = true;
-    if (!selected) {
-      setViewUrl("");
-      setViewError("");
-      return () => { active = false; };
-    }
+    if (!selected) return () => { active = false; };
+    const version = selected;
+    if (version.accessMode !== "view" && version.accessMode !== "both") return () => { active = false; };
 
     async function resolveViewUrl() {
       try {
-        setViewError("");
-        const isPdf = selected?.contentType === "application/pdf" || selected?.fileName.toLowerCase().endsWith(".pdf");
-        if (isPdf && selected?.filePath) {
+        const isPdf = version.contentType === "application/pdf" || version.fileName.toLowerCase().endsWith(".pdf");
+        if (isPdf && version.filePath) {
           const url = await getLessonResourceAccessUrl({
-            filePath: selected.filePath,
+            filePath: version.filePath,
             lessonId,
             courseUnitId,
             disposition: "inline",
-            fileName: selected.fileName,
+            fileName: version.fileName,
           });
-          if (active) setViewUrl(url);
-          return;
+          if (active) setViewResult({ id: version.id, url });
         }
-        // Word and PowerPoint notes are rendered from the readable text captured
-        // during upload. Microsoft Office Online cannot fetch protected Firebase
-        // objects because its servers do not share the learner's authenticated session.
-        if (active) setViewUrl("");
+        // Office documents continue to use their uploaded readable text.
       } catch (error) {
         console.error("Notes preview authorization failed:", error);
-        if (active) setViewError("This notes version could not be opened online.");
+        if (active) setViewResult({ id: version.id, error: notesAccessError(error, "open") });
       }
     }
 
     void resolveViewUrl();
     return () => { active = false; };
   }, [courseUnitId, lessonId, selected]);
+
+  async function downloadVersion(item: LessonNoteVersion) {
+    setDownloading((current) => ({ ...current, [item.id]: true }));
+    setDownloadErrors((current) => ({ ...current, [item.id]: "" }));
+    try {
+      await downloadFile({
+        url: item.downloadUrl,
+        fileName: item.fileName,
+        filePath: item.filePath,
+        lessonId,
+        courseUnitId,
+      });
+    } catch (error) {
+      console.error("Notes download failed:", error);
+      setDownloadErrors((current) => ({ ...current, [item.id]: notesAccessError(error, "download") }));
+    } finally {
+      setDownloading((current) => ({ ...current, [item.id]: false }));
+    }
+  }
 
   if (versions.length === 0) return null;
 
@@ -563,27 +578,24 @@ function VersionedNotesViewer({
               </div>
               <div className="flex flex-wrap gap-2">
                 {canView && (
-                  <Button variant="outline" onClick={() => setOpenVersionId(openVersionId === item.id ? null : item.id)}>
+                  <Button variant="outline" onClick={() => { setViewResult(null); setOpenVersionId(openVersionId === item.id ? null : item.id); }}>
                     {openVersionId === item.id ? "Close notes" : "View online"}
                   </Button>
                 )}
                 {canDownload && (
-                  <Button onClick={() => void downloadFile({
-                    url: item.downloadUrl,
-                    fileName: item.fileName,
-                    filePath: item.filePath,
-                    lessonId,
-                    courseUnitId,
-                  }).catch((error) => console.error("Notes download failed:", error))}>
-                    <Download size={18} /> Download
+                  <Button disabled={!!downloading[item.id]} aria-busy={!!downloading[item.id]} onClick={() => void downloadVersion(item)}>
+                    <Download size={18} /> {downloading[item.id] ? "Preparing download…" : "Download"}
                   </Button>
                 )}
               </div>
             </div>
-            {openVersionId === item.id && (
+            {downloadErrors[item.id] && <p role="alert" className="mt-3 text-sm text-red-700">{downloadErrors[item.id]}</p>}
+            {openVersionId === item.id && canView && (
               <div className="mt-4 overflow-hidden rounded-xl border border-slate-200 bg-slate-50">
-                {viewError ? <p className="p-5 text-sm text-red-700">{viewError}</p> : viewUrl ? (
+                {viewError ? <p role="alert" className="p-5 text-sm text-red-700">{viewError}</p> : viewUrl ? (
                   <iframe title={`${item.title} version ${item.version}`} src={viewUrl} className="min-h-[680px] w-full bg-white" allow="fullscreen" />
+                ) : (item.contentType === "application/pdf" || item.fileName.toLowerCase().endsWith(".pdf")) && item.filePath ? (
+                  <p role="status" className="p-5 text-sm text-slate-700">Preparing secure preview…</p>
                 ) : item.extractedText ? (
                   <div className="max-h-[680px] overflow-y-auto bg-white p-6 sm:p-8">
                     <div className="mx-auto max-w-4xl space-y-4">
@@ -604,6 +616,14 @@ function VersionedNotesViewer({
       })}
     </div>
   );
+}
+
+function notesAccessError(error: unknown, action: "open" | "download"): string {
+  const code = error && typeof error === "object" && "code" in error ? String(error.code) : "";
+  if (code.endsWith("unauthenticated")) return "Your session has expired. Sign in again and retry.";
+  if (code.endsWith("permission-denied")) return "This notes version could not be authorized. Check your course access or contact your tutor.";
+  if (code.endsWith("not-found")) return "This notes file is no longer available. Ask your tutor to replace it.";
+  return `Unable to ${action} this notes version. Please retry or contact your tutor.`;
 }
 
 async function downloadFile({
