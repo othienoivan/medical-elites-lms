@@ -7,6 +7,7 @@ import { onDocumentUpdated, onDocumentWritten } from "firebase-functions/v2/fire
 import { onObjectDeleted, onObjectFinalized } from "firebase-functions/v2/storage";
 import { defineSecret } from "firebase-functions/params";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { marketplacePublicationTransition, matchesMarketplaceCourseOwner, type PublicationAction } from "./marketplacePublicationPolicy";
 import { lessonNoteAccess } from "./lessonNoteAccess";
 
 export { getInstitutionTutorMemberships, setInstitutionTutorAccess, removeTutorFromInstitution } from "./institutionTutors";
@@ -1112,10 +1113,11 @@ async function resolveCommerceItem(purpose: CommercePurpose, id: string): Promis
     return { title: String(legacyPlan.get("name") ?? "Medical Elites subscription"), amount: financeAmount(price?.amount), currency: financeCurrency(price?.currency), planId: legacyPlan.id };
   }
   let snap = await db.collection("marketplaceProducts").doc(id).get();
+  const isMarketplaceListing = snap.exists;
   if (!snap.exists) snap = await db.collection("commerceProducts").doc(id).get();
   if (!snap.exists) throw new HttpsError("not-found", "The selected product is unavailable.");
   const productStatus = String(snap.get("status") ?? "").trim().toLowerCase();
-  if (productStatus !== "published" && snap.get("published") !== true) throw new HttpsError("not-found", "The selected product is unavailable.");
+  if (productStatus !== "published" && (isMarketplaceListing || snap.get("published") !== true)) throw new HttpsError("not-found", "The selected product is unavailable.");
   const money = marketplaceMoney(snap);
   const sellerId = financeText(snap.get("sellerId"), 128) || financeText(snap.get("ownerTutorUid"), 128) || financeText(snap.get("tutorId"), 128);
   if (!sellerId) throw new HttpsError("failed-precondition", "This product is missing its tutor ownership information.");
@@ -7538,7 +7540,7 @@ async function resolveMarketplaceCourseReadiness(product: Record<string, unknown
   if (activeLessonCount < 1) missing.push("an active lesson inside an active module");
   if (!thumbnail.hasThumbnail) missing.push("a valid thumbnail image");
   const reason = eligible
-    ? `Ready for human approval: ${activeModules.length} active module(s), ${activeLessonCount} active lesson(s), and a valid thumbnail are present.`
+    ? `Ready for publication: ${activeModules.length} active module(s), ${activeLessonCount} active lesson(s), and a valid thumbnail are present.`
     : `Course unit is not ready for publication because it is missing ${missing.join(", ")}.`;
 
   return {
@@ -7555,272 +7557,112 @@ async function resolveMarketplaceCourseReadiness(product: Record<string, unknown
   };
 }
 
-/** AI-assisted marketplace course-unit quality review. AI is advisory only; every submission requires a human decision. */
-export const reviewMarketplaceCourseUnitForApproval = onCall(
-  {
-    region: "us-central1",
-    timeoutSeconds: 120,
-    memory: "512MiB",
-    secrets: [OPENAI_API_KEY],
-    enforceAppCheck: false,
-  },
+/** Legacy review endpoints are retired. No stale client may move a moderated listing into a tutor-publishable state. */
+export const reviewMarketplaceCourseUnitForApproval = onCall({ region: "us-central1", timeoutSeconds: 60 }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
+  throw new HttpsError("failed-precondition", "Marketplace approval is no longer required. Refresh the portal to use publication controls.");
+});
+
+export const decideMarketplaceProductApproval = onCall({ region: "us-central1", timeoutSeconds: 60 }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
+  throw new HttpsError("failed-precondition", "Marketplace approval is no longer required. Refresh the portal to use publication controls.");
+});
+
+/** Direct seller publishing and platform-admin moderation, with an atomic audit trail. */
+export const setMarketplaceProductPublication = onCall(
+  { region: "us-central1", timeoutSeconds: 60, memory: "512MiB" },
   async (request) => {
     if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
-
-    const profile = await db.collection("users").doc(request.auth.uid).get();
-    const role = String(profile.get("role") ?? "");
-    const platformRole = String(profile.get("platformRole") ?? "");
-    const allowedRoles = new Set(["super_admin", "platform_admin", "platform_support"]);
-    if (role !== "admin" || !allowedRoles.has(platformRole)) {
-      throw new HttpsError("permission-denied", "Platform marketplace review requires an authorized marketplace reviewer account.");
-    }
-
-    const input = (request.data ?? {}) as { productId?: unknown };
+    const uid = request.auth.uid;
+    const profileRef = db.collection("users").doc(uid);
+    const profile = await profileRef.get();
+    if (!profile.exists || profile.get("isActive") === false) throw new HttpsError("permission-denied", "Your account is not active.");
+    const input = request.data ?? {};
     const productId = financeText(input.productId, 180);
-    if (!productId) throw new HttpsError("invalid-argument", "A marketplace product ID is required.");
-
+    const action = financeText(input.action, 40) as PublicationAction;
+    const reason = financeText(input.reason, 1600);
+    if (!productId || productId.includes("/") || !["publish", "unpublish", "republish"].includes(action)) throw new HttpsError("invalid-argument", "Choose a valid product and publication action.");
     const productRef = db.collection("marketplaceProducts").doc(productId);
-    const productDoc = await productRef.get();
-    if (!productDoc.exists) throw new HttpsError("not-found", "Marketplace product not found.");
-    const product = productDoc.data() ?? {};
-    if (String(product.status ?? "") === "published") {
-      throw new HttpsError("failed-precondition", "Published content cannot be returned to review by AI. Hide or resubmit it through the controlled workflow first.");
-    }
-    if (String(product.type ?? "") !== "course_unit") {
-      throw new HttpsError("failed-precondition", "AI course review applies only to course-unit products.");
-    }
+    const snapshot = await productRef.get();
+    if (!snapshot.exists) throw new HttpsError("not-found", "Marketplace product not found.");
+    const product = snapshot.data()!;
+    const sellerId = financeText(product.sellerId, 128);
+    const currentStatus = financeText(product.status, 40);
+    const moderation = product.moderation as Record<string, unknown> | undefined;
+    const role = financeText(profile.get("role"), 40);
+    const platformRole = financeText(profile.get("platformRole"), 40);
+    const nextStatus = marketplacePublicationTransition(role, platformRole, sellerId === uid, currentStatus, action, moderation?.locked === true);
+    if (!nextStatus) throw new HttpsError("permission-denied", "This listing cannot be changed by your account or is held by an administrator.");
+    const admin = role === "admin";
+    if (admin && nextStatus === "hidden" && !reason) throw new HttpsError("invalid-argument", "Enter a reason for unpublishing this listing.");
 
-    const readiness = await resolveMarketplaceCourseReadiness(product);
-    const courseUnitId = readiness.courseUnitId;
-    const course = readiness.course;
-    const activeModules = readiness.activeModules;
-    const lessonCount = readiness.activeLessonCount;
-    const hasThumbnail = readiness.hasThumbnail;
-    const deterministicEligible = readiness.eligible;
-    let aiScore = deterministicEligible ? 75 : 0;
-    let aiRecommendation: "approve" | "manual_review" | "reject" = deterministicEligible ? "manual_review" : "reject";
-    let aiReason = deterministicEligible
-      ? "Minimum structure is satisfied. Human review is still required before publication."
-      : readiness.reason;
-
-    if (deterministicEligible) {
-      try {
-        const apiKey = OPENAI_API_KEY.value();
-        if (apiKey) {
-          const { default: OpenAI } = await import("openai");
-          const client = new OpenAI({ apiKey });
-          const completion = await client.chat.completions.create({
-            model: "gpt-5-mini",
-            messages: [
-              { role: "system", content: "Review this health-sciences marketplace course unit for publication quality. Assess learner clarity, metadata completeness, educational coherence, presentation quality, and obvious safety concerns. Return JSON only. Your recommendation is advisory; a human reviewer makes the final decision." },
-              { role: "user", content: JSON.stringify({
-                title: financeText(product.title ?? course.title,240),
-                description: financeText(product.description ?? product.shortDescription ?? course.description,4000),
-                moduleCount: activeModules.length,
-                lessonCount,
-                hasThumbnail,
-                programmeTitle: financeText(product.programmeTitle ?? course.programmeTitle,240),
-              }) },
-            ],
-            response_format: {
-              type: "json_schema",
-              json_schema: {
-                name: "marketplace_course_review",
-                strict: true,
-                schema: {
-                  type: "object",
-                  additionalProperties: false,
-                  properties: {
-                    score: { type: "number", minimum: 0, maximum: 100 },
-                    recommendation: { type: "string", enum: ["approve", "manual_review", "reject"] },
-                    reason: { type: "string" },
-                  },
-                  required: ["score", "recommendation", "reason"],
-                },
-              },
-            },
-            max_completion_tokens: 1200,
-          });
-          const text = completion.choices[0]?.message?.content;
-          if (text) {
-            const parsed = JSON.parse(text) as { score?: number; recommendation?: "approve" | "manual_review" | "reject"; reason?: string };
-            aiScore = Math.max(0,Math.min(100,Number(parsed.score ?? aiScore)));
-            aiRecommendation = parsed.recommendation ?? aiRecommendation;
-            aiReason = financeText(parsed.reason,1200) || aiReason;
-          }
+    let readiness: MarketplaceCourseReadiness | null = null;
+    const linkedCourses: FirebaseFirestore.DocumentSnapshot[] = [];
+    if (nextStatus === "published") {
+      if (!sellerId || !financeText(product.title, 300) || !financeText(product.description, 12000))
+        throw new HttpsError("failed-precondition", "A seller, title and full description are required.");
+      const price = product.price as { amount?: unknown; currency?: unknown } | undefined;
+      if (typeof price?.amount !== "number" || !Number.isFinite(price.amount) || price.amount < 0 || !["UGX", "USD", "KES", "TZS", "RWF"].includes(String(price.currency))) {
+        throw new HttpsError("failed-precondition", "Enter a valid price and currency.");
+      }
+      const linkedIds = [...new Set([financeText(product.courseUnitId, 180), ...(Array.isArray(product.linkedResourceIds) ? product.linkedResourceIds.map(v => financeText(v, 180)) : [])].filter(Boolean))];
+      if (linkedIds.length > 30 || linkedIds.some(id => id.includes("/"))) throw new HttpsError("invalid-argument", "Invalid linked course units.");
+      for (const id of linkedIds) {
+        let course = await db.collection("courses").doc(id).get();
+        if (!course.exists) {
+          const results = await Promise.all(["courseId", "id"].map(key => db.collection("courses").where(key, "==", id).limit(2).get()));
+          const unique = [...new Map(results.flatMap(q => q.docs).map(doc => [doc.id, doc])).values()];
+          if (unique.length !== 1) throw new HttpsError("failed-precondition", "The linked course unit is missing or ambiguous.");
+          course = unique[0];
         }
-      } catch (error) {
-        console.warn("AI marketplace review failed; mandatory manual review remains available.",error);
-        aiRecommendation = "manual_review";
-        aiReason = "AI review was unavailable. A human reviewer must assess this submission manually.";
+        if (!matchesMarketplaceCourseOwner(course.data()!, sellerId, product)) throw new HttpsError("permission-denied", "The selected course unit is not managed by this seller or belongs to another institution.");
+        if (!linkedCourses.some(existing => existing.id === course.id)) linkedCourses.push(course);
+      }
+      if (["course_unit", "course"].includes(String(product.type))) {
+        if (linkedCourses.length !== 1) throw new HttpsError("failed-precondition", "Select one valid linked course unit.");
+        readiness = await resolveMarketplaceCourseReadiness({ ...product, courseUnitId: linkedCourses[0].id });
+        if (!readiness.eligible) throw new HttpsError("failed-precondition", readiness.reason);
       }
     }
-
-    const reviewedAt = FieldValue.serverTimestamp();
-    await productRef.set({
-      status: "review",
-      approval: {
-        deterministicEligible,
-        moduleCount: activeModules.length,
-        lessonCount,
-        hasThumbnail,
-        aiScore,
-        aiRecommendation,
-        aiReason,
-        aiReviewedBy: request.auth.uid,
-        aiReviewedAt: reviewedAt,
-        autoApproved: false,
-      },
-      updatedAt: FieldValue.serverTimestamp(),
-    },{merge:true});
-
-    await db.collection("marketplaceApprovalAudits").add({
-      productId,
-      courseUnitId,
-      action: "ai_review",
-      decisionSource: "ai_advisory",
-      actorUid: request.auth.uid,
-      actorName: financeText(profile.get("displayName") ?? profile.get("name") ?? profile.get("email"),240),
-      aiScore,
-      aiRecommendation,
-      aiReason,
-      deterministicEligible,
-      moduleCount: activeModules.length,
-      lessonCount,
-      hasThumbnail,
-      createdAt: FieldValue.serverTimestamp(),
-    });
-
-    return { productId,courseUnitId,deterministicEligible,moduleCount:activeModules.length,lessonCount,hasThumbnail,aiScore,aiRecommendation,aiReason,autoApproved:false,status:"review" };
-  },
-);
-
-/** Human marketplace approval decision. This is the only workflow that may approve and publish a submitted product. */
-export const decideMarketplaceProductApproval = onCall(
-  {
-    region: "us-central1",
-    timeoutSeconds: 60,
-    memory: "256MiB",
-    enforceAppCheck: false,
-  },
-  async (request) => {
-    if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
-
-    const profile = await db.collection("users").doc(request.auth.uid).get();
-    const role = String(profile.get("role") ?? "");
-    const platformRole = String(profile.get("platformRole") ?? "");
-    const allowedRoles = new Set(["super_admin", "platform_admin", "platform_support"]);
-    if (role !== "admin" || !allowedRoles.has(platformRole)) {
-      throw new HttpsError("permission-denied", "Marketplace review requires an authorized reviewer account.");
-    }
-
-    const input = (request.data ?? {}) as { productId?: unknown; action?: unknown; reason?: unknown };
-    const productId = financeText(input.productId,180);
-    const action = financeText(input.action,40) as "start_review" | "approve" | "reject";
-    const reason = financeText(input.reason,1600);
-    if (!productId) throw new HttpsError("invalid-argument", "A marketplace product ID is required.");
-    if (!["start_review","approve","reject"].includes(action)) throw new HttpsError("invalid-argument", "Choose start_review, approve, or reject.");
-    if ((action === "approve" || action === "reject") && !new Set(["super_admin", "platform_admin"]).has(platformRole)) {
-      throw new HttpsError("permission-denied", "Only a Super Admin or Platform Admin can approve or reject marketplace content.");
-    }
-
-    const productRef = db.collection("marketplaceProducts").doc(productId);
-    const productDoc = await productRef.get();
-    if (!productDoc.exists) throw new HttpsError("not-found", "Marketplace product not found.");
-    const product = productDoc.data() ?? {};
-    const currentStatus = financeText(product.status,40);
-    if (action === "start_review" && currentStatus === "published") {
-      throw new HttpsError("failed-precondition", "Published content cannot be silently returned to review. Hide or resubmit it through the controlled workflow first.");
-    }
-    if (action === "reject" && !["submitted","review","rejected"].includes(currentStatus)) {
-      throw new HttpsError("failed-precondition", "Only submitted or review-queue content can be rejected.");
-    }
-    if (action === "approve" && !["submitted","review","rejected","published"].includes(currentStatus)) {
-      throw new HttpsError("failed-precondition", "This content is not in an approvable state.");
-    }
-    const approval = (product.approval ?? {}) as Record<string, unknown>;
-    const aiRecommendation = financeText(approval.aiRecommendation,40) as "approve" | "manual_review" | "reject" | "";
-    const deterministicEligible = approval.deterministicEligible === true;
-    const isCourseUnit = String(product.type ?? "") === "course_unit";
-    const overrodeAiDecision = Boolean(
-      aiRecommendation && action !== "start_review" &&
-      ((action === "approve" && aiRecommendation !== "approve") || (action === "reject" && aiRecommendation !== "reject"))
-    );
-
-    let liveReadiness: MarketplaceCourseReadiness | null = null;
-    if (action === "approve" && isCourseUnit) {
-      liveReadiness = await resolveMarketplaceCourseReadiness(product);
-      if (!liveReadiness.eligible) {
-        throw new HttpsError("failed-precondition", liveReadiness.reason);
-      }
-    }
-    if ((action === "reject" || overrodeAiDecision) && !reason) {
-      throw new HttpsError("invalid-argument", "Enter a reviewer reason when rejecting content or overriding the AI recommendation.");
-    }
-
-    const reviewerName = financeText(profile.get("displayName") ?? profile.get("name") ?? profile.get("email") ?? request.auth.token.email,240) || request.auth.uid;
+    const auditRef = db.collection("marketplaceApprovalAudits").doc();
     const now = FieldValue.serverTimestamp();
-    const status = action === "approve" ? "published" : action === "reject" ? "rejected" : "review";
-    const manualDecision = action === "approve" ? "approved" : action === "reject" ? "rejected" : null;
-
-    const approvalPatch: Record<string, unknown> = {
-      manuallyReviewedBy: request.auth.uid,
-      manuallyReviewedByName: reviewerName,
-      manuallyReviewedAt: now,
-      autoApproved: false,
-      overrodeAiDecision,
-    };
-    if (manualDecision) approvalPatch.manualDecision = manualDecision;
-    if (reason) approvalPatch.manualDecisionReason = reason;
-    if (liveReadiness) {
-      approvalPatch.deterministicEligible = liveReadiness.eligible;
-      approvalPatch.moduleCount = liveReadiness.activeModuleCount;
-      approvalPatch.lessonCount = liveReadiness.activeLessonCount;
-      approvalPatch.hasThumbnail = liveReadiness.hasThumbnail;
-      approvalPatch.readinessCheckedAt = now;
-    }
-
-    await productRef.set({
-      status,
-      approval: { ...approval, ...approvalPatch },
-      ...(status === "published" ? { publishedAt: now } : {}),
-      ...(status === "rejected" ? { rejectedAt: now } : {}),
-      updatedAt: FieldValue.serverTimestamp(),
-    },{merge:true});
-
-    // "Approve & Publish" must publish the linked course unit as well. The
-    // readiness check above deliberately does not require the course to be
-    // published beforehand; requiring that would create a circular approval
-    // dependency and make the button impossible to use on a valid draft.
-    if (status === "published" && liveReadiness) {
-      await liveReadiness.courseRef.set({
-        published: true,
-        isPublished: true,
-        status: "published",
-        publishedAt: now,
-        marketplaceApprovedAt: now,
-        marketplaceApprovedBy: request.auth.uid,
-        updatedAt: FieldValue.serverTimestamp(),
+    await db.runTransaction(async transaction => {
+      const fresh = await transaction.get(productRef);
+      const freshProfile = await transaction.get(profileRef);
+      if (!fresh.exists || !fresh.updateTime?.isEqual(snapshot.updateTime!) || !freshProfile.updateTime?.isEqual(profile.updateTime!)) {
+        throw new HttpsError("aborted", "The product or your permissions changed. Refresh and try again.");
+      }
+      const freshCourses = await Promise.all(linkedCourses.map(course => transaction.get(course.ref)));
+      for (let i = 0; i < freshCourses.length; i++) {
+        if (!freshCourses[i].exists || !freshCourses[i].updateTime?.isEqual(linkedCourses[i].updateTime!)) throw new HttpsError("aborted", "A linked course changed. Refresh and try again.");
+      }
+      // A tutor may not circumvent a course-unit takedown by creating a second listing
+      // for the same course. Other resource types may have no stable linked course ID.
+      if (!admin && nextStatus === "published" && readiness) {
+        const ownListings = await transaction.get(db.collection("marketplaceProducts").where("sellerId", "==", sellerId));
+        const courseAliases = new Set([readiness.courseUnitId, financeText(readiness.course.courseId, 180), financeText(readiness.course.id, 180)].filter(Boolean));
+        const held = ownListings.docs.some(doc => {
+          const row = doc.data();
+          return doc.id !== productId && ["course", "course_unit"].includes(String(row.type))
+            && (["hidden", "rejected"].includes(String(row.status)) || row.moderation?.locked === true)
+            && [row.courseUnitId, ...(Array.isArray(row.linkedResourceIds) ? row.linkedResourceIds : [])].some(value => courseAliases.has(financeText(value, 180)));
+        });
+        if (held) throw new HttpsError("permission-denied", "An administrator has unpublished a listing for this course unit. Ask the administrator to restore it.");
+      }
+      // The listing, not academic course access, is moderated. Previously purchased entitlements remain intact.
+      transaction.set(productRef, {
+        status: nextStatus, published: nextStatus === "published", updatedAt: now,
+        ...(nextStatus === "published" ? { publishedAt: now, ...(linkedCourses.length ? { linkedResourceIds: linkedCourses.map(course => course.id) } : {}), ...(readiness ? { courseUnitId: readiness.courseUnitId } : {}) } : { unpublishedAt: now }),
+        ...(admin ? { moderation: { locked: nextStatus === "hidden", action, actorUid: uid, reason: reason || null, updatedAt: now } } : {}),
       }, { merge: true });
-    }
-
-    await db.collection("marketplaceApprovalAudits").add({
-      productId,
-      courseUnitId: financeText(product.courseUnitId ?? (Array.isArray(product.linkedResourceIds) ? product.linkedResourceIds[0] : ""),180) || null,
-      action,
-      status,
-      decisionSource: "human",
-      actorUid: request.auth.uid,
-      actorName: reviewerName,
-      reason: reason || null,
-      aiRecommendation: aiRecommendation || null,
-      aiScore: typeof approval.aiScore === "number" ? approval.aiScore : null,
-      overrodeAiDecision,
-      deterministicEligible: isCourseUnit ? deterministicEligible : null,
-      createdAt: FieldValue.serverTimestamp(),
+      if (nextStatus === "published" && readiness) {
+        transaction.set(readiness.courseRef, { published: true, isPublished: true, status: "published", publishedAt: now, updatedAt: now }, { merge: true });
+      }
+      transaction.set(auditRef, { productId, courseUnitId: (readiness?.courseUnitId ?? financeText(product.courseUnitId, 180)) || null,
+        action, previousStatus: currentStatus, status: nextStatus, decisionSource: admin ? "admin_moderation" : "seller_publication",
+        actorUid: uid, reason: reason || null, createdAt: now });
     });
-
-    return { productId,status,action,overrodeAiDecision,reviewerUid:request.auth.uid,reviewerName };
+    return { productId, status: nextStatus, action };
   },
 );
 type LiveClassInput = {

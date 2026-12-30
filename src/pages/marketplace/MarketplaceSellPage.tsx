@@ -53,10 +53,10 @@ export default function MarketplaceSellPage() {
   const categoryName = useMemo(() => categories.find((c) => c.id === categoryId)?.name || "Uncategorised", [categories, categoryId]);
   const selectedCourseUnit = useMemo(() => courseUnits.find((c) => c.id === courseUnitId), [courseUnitId, courseUnits]);
 
-  async function submit(status: "draft" | "submitted") {
+  async function submit(status: "draft" | "published") {
     if (!currentUser || !userProfile) return;
     if (!title.trim() || !description.trim()) { setError("Title and full description are required."); return; }
-    if ((type === "course_unit" || type === "course") && !courseUnitId) { setError("Select the course unit that this product grants access to."); return; }
+    if ((type === "course_unit" || type === "course") && !selectedCourseUnit) { setError("Select the course unit that this product grants access to."); return; }
     const numericAmount = Number(amount);
     if (!Number.isFinite(numericAmount) || numericAmount < 0) { setError("Enter a valid price."); return; }
 
@@ -71,7 +71,7 @@ export default function MarketplaceSellPage() {
         description: description.trim(),
         learningOutcomes: outcomes.split("\n").map((v) => v.trim()).filter(Boolean),
         type,
-        status,
+        status: "draft",
         price: { amount: numericAmount, currency },
         categoryId,
         categoryName,
@@ -102,7 +102,15 @@ export default function MarketplaceSellPage() {
         salesCount: 0,
         featured: false,
       });
-      navigate(`/marketplace/products/${id}`);
+      if (status === "published") {
+        try {
+          await MarketplaceService.setPublication(id, "publish");
+        } catch (cause) {
+          navigate(`/tutor/commerce/products/${id}/edit`, { state: { publicationError: cause instanceof Error ? cause.message : "Publication failed. Your draft was saved." } });
+          return;
+        }
+      }
+      navigate(status === "published" ? `/marketplace/products/${id}` : `/tutor/commerce/products/${id}/edit`);
     } catch (cause) {
       console.error(cause);
       setError("The product could not be saved. Check your permissions and required fields.");
@@ -110,7 +118,7 @@ export default function MarketplaceSellPage() {
   }
 
   return (
-    <TutorLayout title="Create Product" subtitle="Package your educational content and set how students access it.">
+    <TutorLayout title="Create Product" subtitle="Publish your educational products directly to the marketplace, or save a draft.">
       <div className="mx-auto max-w-5xl space-y-5">
         <Link to="/tutor/commerce/products" className="inline-flex items-center gap-2 text-sm font-bold text-cyan-800"><ArrowLeft size={17}/>Back to products</Link>
         <section className="grid gap-5 rounded-2xl border bg-white p-6 md:grid-cols-2">
@@ -176,7 +184,7 @@ export default function MarketplaceSellPage() {
         </section>
 
         {error && <div className="rounded-xl bg-red-50 p-4 text-red-700">{error}</div>}
-        <div className="flex flex-wrap justify-end gap-3 rounded-2xl border bg-white p-5"><button disabled={saving} onClick={()=>void submit("draft")} className="flex items-center gap-2 rounded-xl border px-5 py-3 font-bold disabled:opacity-50"><Save size={18}/>Save draft</button><button disabled={saving} onClick={()=>void submit("submitted")} className="flex items-center gap-2 rounded-xl bg-cyan-700 px-5 py-3 font-bold text-white disabled:opacity-50"><Send size={18}/>{saving ? "SavingÃ¢â‚¬Â¦" : "Submit for review"}</button></div>
+        <div className="flex flex-wrap justify-end gap-3 rounded-2xl border bg-white p-5"><button disabled={saving} onClick={()=>void submit("draft")} className="flex items-center gap-2 rounded-xl border px-5 py-3 font-bold disabled:opacity-50"><Save size={18}/>Save draft</button><button disabled={saving || loadingCourseUnits} onClick={()=>void submit("published")} className="flex items-center gap-2 rounded-xl bg-cyan-700 px-5 py-3 font-bold text-white disabled:opacity-50"><Send size={18}/>{saving ? "SavingÃ¢â‚¬Â¦" : "Publish now"}</button></div>
       </div>
     </TutorLayout>
   );

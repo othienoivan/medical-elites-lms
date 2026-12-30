@@ -1238,34 +1238,42 @@ service cloud.firestore {
 
 
 
-    // RC5 Marketplace Foundation. Published catalogue records are public.
-    // Sellers may manage only their own draft/submitted records; publication is platform-controlled.
+    // Seller publication and administrator moderation are server-only transitions.
     match /marketplaceProducts/{productId} {
       allow read: if resource.data.status == 'published'
         || isPlatformAdmin()
-        || isMarketplaceReviewer()
+        || (isAdmin() && userDocument().data.platformRole in ['super_admin', 'platform_admin', 'platform_support'])
         || (signedIn() && resource.data.sellerId == request.auth.uid);
       allow create: if signedIn()
         && (hasRole('tutor') || isAdmin())
+        && userDocument().data.get('isActive', true) != false
         && request.resource.data.sellerId == request.auth.uid
-        && request.resource.data.status in ['draft', 'submitted'];
-      allow update: if ((isPlatformAdmin() || isMarketplaceReviewer())
-        && (request.resource.data.status == resource.data.status
-          || request.resource.data.status in ['review', 'hidden', 'archived'])) || (
-        signedIn()
+        && request.resource.data.ownerTutorUid == request.auth.uid
+        && request.resource.data.status in ['draft', 'submitted']
+        && request.resource.data.get('published', false) == false
+        && request.resource.data.get('publishedAt', null) == null
+        && !request.resource.data.keys().hasAny(['moderation', 'approval', 'unpublishedAt']);
+      allow update: if signedIn()
+        && (hasRole('tutor') || isAdmin())
+        && userDocument().data.get('isActive', true) != false
         && resource.data.sellerId == request.auth.uid
-        && request.resource.data.sellerId == resource.data.sellerId
-        && request.resource.data.ownerTutorUid == resource.data.ownerTutorUid
-        && (
-          request.resource.data.status == resource.data.status
-          || request.resource.data.status in ['draft', 'submitted']
-        )
-      );
-      allow delete: if isPlatformAdmin() || (signedIn() && resource.data.sellerId == request.auth.uid && resource.data.status == 'draft');
+        && request.resource.data.status == resource.data.status
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title', 'shortDescription', 'description', 'type', 'categoryId', 'categoryName', 'tags',
+          'learningOutcomes', 'price', 'courseUnitId', 'courseUnitTitle', 'programmeId', 'semester',
+          'yearOfStudy', 'linkedResourceIds', 'thumbnailUrl', 'thumbnailPath', 'accessType', 'accessDays',
+          'billingInterval', 'visibility', 'allowReviews', 'certificateIncluded', 'downloadAllowed', 'updatedAt'
+        ])
+        && (resource.data.status != 'published'
+          || !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'type', 'courseUnitId', 'linkedResourceIds', 'accessType', 'accessDays', 'billingInterval'
+          ]));
+      allow delete: if isPlatformAdmin() || (signedIn() && resource.data.sellerId == request.auth.uid
+        && resource.data.status == 'draft' && resource.data.get('moderation', {}).get('locked', false) == false);
     }
-    // Immutable server-written audit trail for AI advisory reviews and human approval decisions.
+    // Immutable server-written publication and historical approval audit trail.
     match /marketplaceApprovalAudits/{auditId} {
-      allow read: if isPlatformAdmin() || isMarketplaceReviewer();
+      allow read: if isPlatformAdmin() || (isAdmin() && userDocument().data.platformRole in ['super_admin', 'platform_admin', 'platform_support']);
       allow create, update, delete: if false;
     }
 

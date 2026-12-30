@@ -69,7 +69,7 @@ export default function TutorCommerceDashboardPage() {
   const cards = [
     ["Products", products.length, PackageOpen],
     ["Published", metrics.published, ShoppingBag],
-    ["Drafts & review", metrics.drafts, BarChart3],
+    ["Unpublished drafts", metrics.drafts, BarChart3],
     [
       "Estimated gross sales",
       `UGX ${metrics.revenue.toLocaleString()}`,

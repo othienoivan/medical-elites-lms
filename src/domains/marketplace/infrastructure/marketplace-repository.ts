@@ -12,7 +12,8 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
-import { db } from "../../../config/firebase";
+import { db, functions } from "../../../config/firebase";
+import { httpsCallable } from "firebase/functions";
 import type {
   MarketplaceCategory,
   MarketplaceProduct,
@@ -300,6 +301,11 @@ export const MarketplaceRepository =
         : null;
     },
 
+    async setPublication(productId: string, action: "publish" | "unpublish" | "republish", reason?: string): Promise<MarketplaceProduct["status"]> {
+      const call = httpsCallable<{ productId: string; action: string; reason?: string }, { status: MarketplaceProduct["status"] }>(functions, "setMarketplaceProductPublication");
+      return (await call({ productId, action, ...(reason ? { reason } : {}) })).data.status;
+    },
+
     async createProduct(
       input: Omit<
         MarketplaceProduct,
@@ -309,10 +315,7 @@ export const MarketplaceRepository =
         | "publishedAt"
       >,
     ): Promise<string> {
-      const payload =
-        removeUndefinedDeep(
-          input,
-        );
+      const payload = removeUndefinedDeep({ ...input, status: "draft" as const });
 
       const created =
         await addDoc(
@@ -327,10 +330,7 @@ export const MarketplaceRepository =
               serverTimestamp(),
 
             publishedAt:
-              input.status ===
-              "published"
-                ? serverTimestamp()
-                : null,
+              null,
           },
         );
 
@@ -343,10 +343,8 @@ export const MarketplaceRepository =
         MarketplaceProduct
       >,
     ): Promise<void> {
-      const payload =
-        removeUndefinedDeep(
-          patch,
-        );
+      const { status: _status, publishedAt: _publishedAt, moderation: _moderation, approval: _approval, ...fields } = patch;
+      const payload = removeUndefinedDeep(fields);
 
       await updateDoc(
         doc(
@@ -360,13 +358,7 @@ export const MarketplaceRepository =
           updatedAt:
             serverTimestamp(),
 
-          ...(patch.status ===
-          "published"
-            ? {
-                publishedAt:
-                  serverTimestamp(),
-              }
-            : {}),
+
         },
       );
     },
