@@ -92,12 +92,12 @@ export default function ModuleManagerPage() {
       title="Module Manager"
       subtitle="Create and organise learning modules under each course unit."
     >
-      <section className="mb-8 rounded-3xl bg-gradient-to-r from-blue-700 to-indigo-700 p-8 text-white">
+      <section className="mb-8 rounded-2xl border-t-2 border-brand-gold bg-brand-secondary p-8 text-white">
         <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
           <div>
             <h2 className="text-3xl font-bold">Learning Module Workspace</h2>
 
-            <p className="mt-2 max-w-3xl text-blue-100">
+            <p className="mt-2 max-w-3xl text-slate-200">
               Structure course units into teachable modules, attach lessons,
               assessments and learning activities.
             </p>
@@ -105,7 +105,7 @@ export default function ModuleManagerPage() {
 
           <div className="flex flex-wrap gap-3">
             <Button
-              className="bg-white text-blue-700 hover:bg-blue-50"
+              className="border-white bg-white text-brand-navy hover:border-white hover:bg-slate-100"
               onClick={() => navigate(courseUnitId ? `/tutor/modules/new?courseUnitId=${encodeURIComponent(courseUnitId)}${programmeId ? `&programmeId=${encodeURIComponent(programmeId)}` : ""}` : "/tutor/modules/new")}
             >
               <Plus size={18} />
@@ -113,7 +113,7 @@ export default function ModuleManagerPage() {
             </Button>
 
             <Button
-              className="bg-white text-blue-700 hover:bg-blue-50"
+              className="border-white bg-white text-brand-navy hover:border-white hover:bg-slate-100"
               onClick={() => navigate(courseUnitId ? `/tutor/lessons/new?courseUnitId=${encodeURIComponent(courseUnitId)}` : "/tutor/lessons/new")}
             >
               <BookOpen size={18} />
@@ -130,9 +130,9 @@ export default function ModuleManagerPage() {
           icon={Layers}
         />
 
-        <StatCard title="Lessons" value="Linked" icon={BookOpen} />
+        <StatCard title="Modules shown" value={loading ? "…" : filteredModules.length} icon={BookOpen} />
 
-        <StatCard title="Assessments" value="Ready" icon={Target} />
+        <StatCard title="Published modules" value={loading ? "…" : modules.filter(module => module.published === true).length} icon={Target} />
       </section>
 
       <section className="mb-6 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
@@ -153,8 +153,8 @@ export default function ModuleManagerPage() {
           <input
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Search modules..."
-            className="w-full rounded-xl border border-slate-300 py-3 pl-11 pr-4 outline-none focus:border-blue-700"
+            aria-label="Search modules" placeholder="Search modules..."
+            className="w-full rounded-xl border border-slate-300 py-3 pl-11 pr-4 outline-none focus:border-brand-primary"
           />
         </div>
       </section>
@@ -257,7 +257,7 @@ function StatCard({
           <p className="mt-2 text-2xl font-bold text-slate-950">{value}</p>
         </div>
 
-        <Icon size={36} className="text-blue-700" />
+        <Icon size={36} className="text-brand-link" />
       </div>
     </Card>
   );
@@ -272,7 +272,7 @@ function InfoRow({
 }) {
   return (
     <p className="flex items-center gap-2">
-      <Icon size={16} className="text-blue-700" />
+      <Icon size={16} className="text-brand-link" />
       {text}
     </p>
   );
@@ -280,7 +280,7 @@ function InfoRow({
 
 function Badge({ children }: { children: React.ReactNode }) {
   return (
-    <span className="rounded-full bg-blue-100 px-3 py-1 text-sm font-semibold text-blue-800">
+    <span className="rounded-full bg-brand-soft px-3 py-1 text-sm font-semibold text-brand-link">
       {children}
     </span>
   );
