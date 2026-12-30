@@ -30,7 +30,7 @@ export default function TutorProductsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-1 flex-wrap gap-3">
             <label className="relative min-w-64 flex-1"><Search className="absolute left-3 top-3.5 text-slate-400" size={18}/><input value={term} onChange={(e)=>setTerm(e.target.value)} placeholder="Search products" className="w-full rounded-xl border bg-white py-3 pl-10 pr-4"/></label>
-            <select value={status} onChange={(e)=>setStatus(e.target.value)} className="rounded-xl border bg-white px-4 py-3"><option value="">All statuses</option><option value="draft">Draft</option><option value="submitted">Submitted</option><option value="review">In review</option><option value="published">Published</option><option value="archived">Archived</option></select>
+            <select value={status} onChange={(e)=>setStatus(e.target.value)} className="rounded-xl border bg-white px-4 py-3"><option value="">All statuses</option><option value="draft">Draft</option><option value="submitted">Previously submitted</option><option value="review">Previous review</option><option value="hidden">Unpublished by admin</option><option value="rejected">Previously rejected</option><option value="published">Published</option><option value="archived">Archived</option></select>
           </div>
           <Link to="/tutor/commerce/products/new" className="inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-4 py-3 font-bold text-white"><PlusCircle size={18}/>Create product</Link>
         </div>

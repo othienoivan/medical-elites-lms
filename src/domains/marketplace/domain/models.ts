@@ -52,6 +52,7 @@ export interface MarketplaceProduct {
   createdAt?: unknown;
   updatedAt?: unknown;
   publishedAt?: unknown;
+  moderation?: { locked?: boolean; action?: string; actorUid?: string; reason?: string; updatedAt?: unknown };
   approval?: {
     deterministicEligible?: boolean;
     moduleCount?: number;

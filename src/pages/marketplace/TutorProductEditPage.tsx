@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Save } from "lucide-react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useLocation } from "react-router-dom";
 import TutorLayout from "../../components/layout/TutorLayout";
 import useAuth from "../../hooks/useAuth";
 import useCourseUnits from "../../hooks/useCourseUnits";
@@ -19,12 +19,14 @@ const TYPES: Array<{ value: MarketplaceProductType; label: string }> = [
 export default function TutorProductEditPage() {
   const { productId } = useParams<{ productId: string }>();
   const { currentUser } = useAuth();
-  const { courseUnits } = useCourseUnits(true);
+  const { courseUnits, loading: loadingCourseUnits } = useCourseUnits(true);
   const navigate = useNavigate();
+  const location = useLocation();
   const [product, setProduct] = useState<MarketplaceProduct | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() => (location.state as { publicationError?: string } | null)?.publicationError ?? null);
+  const [originalStatus, setOriginalStatus] = useState<MarketplaceProductStatus>("draft");
 
   useEffect(() => {
     if (!productId || !currentUser) return;
@@ -32,36 +34,47 @@ export default function TutorProductEditPage() {
       if (!item || (item.sellerId !== currentUser.uid && item.ownerTutorUid !== currentUser.uid)) {
         setError("You do not have permission to edit this product.");
         setProduct(null);
-      } else setProduct(item);
+      } else { setProduct(item); setOriginalStatus(item.status); }
     }).catch(() => setError("The product could not be loaded.")).finally(() => setLoading(false));
   }, [currentUser, productId]);
 
   const selectedCourseUnit = useMemo(() => courseUnits.find((c) => c.id === product?.courseUnitId), [courseUnits, product?.courseUnitId]);
   const set = <K extends keyof MarketplaceProduct>(key: K, value: MarketplaceProduct[K]) => setProduct((current) => current ? { ...current, [key]: value } : current);
 
+  const locked = Boolean(product?.moderation?.locked || ["hidden", "rejected", "archived"].includes(originalStatus));
+  const live = originalStatus === "published";
+
   async function save() {
     if (!productId || !product || !currentUser) return;
     if (!product.title.trim() || !product.description.trim()) { setError("Title and full description are required."); return; }
     if (!Number.isFinite(product.price.amount) || product.price.amount < 0) { setError("Enter a valid price."); return; }
+    if (!live && !locked && product.status === "published" && ["course_unit", "course"].includes(product.type) && !selectedCourseUnit) { setError("Select a valid linked course unit."); return; }
     setSaving(true); setError(null);
     try {
+      if (live && product.status === "draft") {
+        await MarketplaceService.setPublication(productId, "unpublish");
+        setOriginalStatus("draft");
+      }
       await MarketplaceService.updateProduct(productId, {
         title: product.title.trim(), shortDescription: product.shortDescription.trim(), description: product.description.trim(),
-        type: product.type, categoryId: product.categoryId, categoryName: product.categoryName, tags: product.tags,
-        learningOutcomes: product.learningOutcomes, price: product.price, status: product.status,
-        courseUnitId: selectedCourseUnit?.id, courseUnitTitle: selectedCourseUnit?.title,
-        programmeId: selectedCourseUnit?.programmeId, semester: selectedCourseUnit?.semester != null ? String(selectedCourseUnit.semester) : undefined,
-        yearOfStudy: selectedCourseUnit?.yearOfStudy != null ? String(selectedCourseUnit.yearOfStudy) : undefined,
-        linkedResourceIds: selectedCourseUnit ? [selectedCourseUnit.id] : [],
+        ...(live ? {} : { type: product.type }), categoryId: product.categoryId, categoryName: product.categoryName, tags: product.tags,
+        learningOutcomes: product.learningOutcomes, price: product.price,
+        ...(live || (product.courseUnitId && !selectedCourseUnit) ? {} : {
+          courseUnitId: selectedCourseUnit?.id ?? "", courseUnitTitle: selectedCourseUnit?.title ?? "",
+          programmeId: selectedCourseUnit?.programmeId ?? "", semester: selectedCourseUnit?.semester != null ? String(selectedCourseUnit.semester) : "",
+          yearOfStudy: selectedCourseUnit?.yearOfStudy != null ? String(selectedCourseUnit.yearOfStudy) : "",
+          linkedResourceIds: selectedCourseUnit ? [selectedCourseUnit.id] : [],
+        }),
         thumbnailUrl: product.thumbnailUrl?.trim(),
         thumbnailPath: product.thumbnailPath,
-        accessType: product.accessType, accessDays: product.accessDays, billingInterval: product.billingInterval,
+        ...(live ? {} : { accessType: product.accessType, accessDays: product.accessDays, billingInterval: product.billingInterval }),
         visibility: product.visibility, allowReviews: product.allowReviews, certificateIncluded: product.certificateIncluded,
-        downloadAllowed: product.downloadAllowed, sellerId: currentUser.uid, ownerTutorUid: currentUser.uid,
+        downloadAllowed: product.downloadAllowed,
       });
+      if (!locked && !live && product.status === "published") await MarketplaceService.setPublication(productId, "publish");
       navigate(`/marketplace/products/${productId}`);
     } catch (cause) {
-      console.error(cause); setError("The product could not be updated. Check your permissions and required fields.");
+      console.error(cause); setError(cause instanceof Error ? cause.message : "The product could not be updated.");
     } finally { setSaving(false); }
   }
 
@@ -74,11 +87,16 @@ export default function TutorProductEditPage() {
       {error && <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-red-700">{error}</div>}
       <section className="grid gap-5 rounded-2xl border bg-white p-6 md:grid-cols-2">
         <label className="md:col-span-2"><span className="mb-2 block font-bold">Product title *</span><input className="w-full rounded-xl border px-4 py-3" value={product.title} onChange={(e)=>set("title",e.target.value)}/></label>
-        <label><span className="mb-2 block font-bold">Product type</span><select className="w-full rounded-xl border px-4 py-3" value={product.type} onChange={(e)=>set("type",e.target.value as MarketplaceProductType)}>{TYPES.map((t)=><option key={t.value} value={t.value}>{t.label}</option>)}</select></label>
-        <label><span className="mb-2 block font-bold">Status</span><select className="w-full rounded-xl border px-4 py-3" value={product.status} onChange={(e)=>set("status",e.target.value as MarketplaceProductStatus)}><option value="draft">Draft</option><option value="submitted">Submit for review</option><option value="published">Published</option><option value="archived">Archived</option></select></label>
+        <label><span className="mb-2 block font-bold">Product type</span><select className="w-full rounded-xl border px-4 py-3" disabled={live} value={product.type} onChange={(e)=>set("type",e.target.value as MarketplaceProductType)}>{TYPES.map((t)=><option key={t.value} value={t.value}>{t.label}</option>)}</select></label>
+        <label><span className="mb-2 block font-bold">Status</span><select disabled={locked} className="w-full rounded-xl border px-4 py-3 disabled:bg-slate-100" value={product.status} onChange={(e)=>set("status",e.target.value as MarketplaceProductStatus)}>
+          {["submitted", "review", "hidden", "rejected", "archived"].includes(originalStatus) && <option value={originalStatus}>{locked ? "Unpublished by administrator" : "Previously submitted"}</option>}
+          {(originalStatus === "draft" || live) && <option value="draft">Draft / Unpublished</option>}<option value="published">Published — visible immediately</option></select>
+          {locked && <p className="mt-2 text-sm text-amber-800">Only a platform administrator can republish this listing.{product.moderation?.reason ? ` Reason: ${product.moderation.reason}` : ""}</p>}
+          {live && <p className="mt-2 text-xs text-slate-500">Unpublish first to change the linked content or product type.</p>}
+        </label>
         <label className="md:col-span-2"><span className="mb-2 block font-bold">Short description</span><input className="w-full rounded-xl border px-4 py-3" value={product.shortDescription} onChange={(e)=>set("shortDescription",e.target.value)}/></label>
         <label className="md:col-span-2"><span className="mb-2 block font-bold">Full description *</span><textarea className="min-h-36 w-full rounded-xl border px-4 py-3" value={product.description} onChange={(e)=>set("description",e.target.value)}/></label>
-        <label className="md:col-span-2"><span className="mb-2 block font-bold">Linked course unit</span><select className="w-full rounded-xl border px-4 py-3" value={product.courseUnitId ?? ""} onChange={(e)=>set("courseUnitId",e.target.value || undefined)}><option value="">No linked course unit</option>{courseUnits.map((c)=><option key={c.id} value={c.id}>{c.code ? `${c.code} Ã¢â‚¬â€ ` : ""}{c.title}</option>)}</select></label>
+        <label className="md:col-span-2"><span className="mb-2 block font-bold">Linked course unit</span><select className="w-full rounded-xl border px-4 py-3" disabled={live || loadingCourseUnits} value={product.courseUnitId ?? ""} onChange={(e)=>set("courseUnitId",e.target.value || undefined)}><option value="">No linked course unit</option>{courseUnits.map((c)=><option key={c.id} value={c.id}>{c.code ? `${c.code} Ã¢â‚¬â€ ` : ""}{c.title}</option>)}</select></label>
         <label><span className="mb-2 block font-bold">Price</span><input type="number" min="0" className="w-full rounded-xl border px-4 py-3" value={product.price.amount} onChange={(e)=>set("price",{...product.price,amount:Number(e.target.value)})}/></label>
         <label><span className="mb-2 block font-bold">Currency</span><select className="w-full rounded-xl border px-4 py-3" value={product.price.currency} onChange={(e)=>set("price",{...product.price,currency:e.target.value as MarketplaceCurrency})}>{["UGX","USD","KES","TZS","RWF"].map((c)=><option key={c}>{c}</option>)}</select></label>
         <div className="md:col-span-2">
@@ -137,7 +155,7 @@ export default function TutorProductEditPage() {
   />
 </div>
       </section>
-      <div className="flex justify-end"><button type="button" disabled={saving} onClick={()=>void save()} className="inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-5 py-3 font-black text-white disabled:opacity-60"><Save size={18}/>{saving ? "SavingÃ¢â‚¬Â¦" : "Save changes"}</button></div>
+      <div className="flex justify-end"><button type="button" disabled={saving || loadingCourseUnits} onClick={()=>void save()} className="inline-flex items-center gap-2 rounded-xl bg-cyan-700 px-5 py-3 font-black text-white disabled:opacity-60"><Save size={18}/>{saving ? "SavingÃ¢â‚¬Â¦" : "Save changes"}</button></div>
     </div>
   </TutorLayout>;
 }
