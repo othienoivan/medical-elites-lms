@@ -35,17 +35,17 @@ export default function ModuleCard({
         isUnlocked
           ? completed
             ? "border border-emerald-200"
-            : "border border-blue-100"
-          : "border border-slate-200 opacity-70"
+            : "border border-brand-border"
+          : "border border-slate-200 bg-slate-50"
       }
     >
       <div className="flex items-start justify-between gap-4">
-        <div>
-          <p className="text-sm font-bold text-blue-700">
+        <div className="min-w-0">
+          <p className="text-sm font-bold text-brand-link">
             Module {module.order}
           </p>
 
-          <h3 className="mt-2 text-xl font-bold text-slate-950">
+          <h3 className="mt-2 break-words text-xl font-bold text-brand-navy">
             {module.title}
           </h3>
 
@@ -55,7 +55,7 @@ export default function ModuleCard({
 
           <div className="mt-4 space-y-2 text-sm font-semibold text-slate-600">
             <p className="flex items-center gap-2">
-              <Clock size={16} className="text-blue-700" />
+              <Clock size={16} className="text-brand-link" />
               {module.duration} • {lessonCount ?? module.lessons ?? 0} lesson
               {(lessonCount ?? module.lessons ?? 0) !== 1 ? "s" : ""}
             </p>
@@ -73,7 +73,7 @@ export default function ModuleCard({
           </div>
         </div>
 
-        <div className={`rounded-full p-3 ${completed ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>
+        <div className={`shrink-0 rounded-full p-3 ${completed ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-600"}`}>
           {completed ? <CheckCircle2 size={22} /> : isUnlocked ? <LockOpen size={22} /> : <Lock size={22} />}
         </div>
       </div>

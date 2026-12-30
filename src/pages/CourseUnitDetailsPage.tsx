@@ -24,7 +24,8 @@ import useStudentLearningAccess from "../hooks/useStudentLearningAccess";
 import useCourseUnitContentStats from "../hooks/useCourseUnitContentStats";
 import useModuleProgression from "../hooks/useModuleProgression";
 import { markModuleStarted } from "../firebase/enrollments";
-import { getCourseProgress, type CourseProgress } from "../firebase/learningAnalytics";
+import useCourseProgress from "../hooks/useCourseProgress";
+import LearningProgress from "../components/student/LearningProgress";
 import { getCourseUnitByIdentifier } from "../firebase/courseUnits";
 import { getPublishedCourseModulesV2 } from "../firebase/publicCourseModules";
 import type { Module } from "../models/Module";
@@ -168,17 +169,11 @@ export default function CourseUnitDetailsPage() {
     ? [...courseAliases].some((id) => canAccessCourseUnit(id, courseUnit.programmeId))
     : false;
 
-  const [progress, setProgress] = useState<CourseProgress | null>(null);
-  const [progressLoading, setProgressLoading] = useState(false);
-  useEffect(() => {
-    let active = true;
-    setProgress(null);
-    if (role !== "student" || !currentUser?.uid || !canonicalCourseUnitId || !hasCourseAccess) return;
-    setProgressLoading(true);
-    void getCourseProgress([canonicalCourseUnitId]).then(result => { if (active) setProgress(result[0] ?? null); })
-      .catch(() => { if (active) setProgress(null); }).finally(() => { if (active) setProgressLoading(false); });
-    return () => { active = false; };
-  }, [role, currentUser?.uid, canonicalCourseUnitId, hasCourseAccess]);
+  const { progress: courseProgress, loading: progressLoading } = useCourseProgress(
+    canonicalCourseUnitId ? [canonicalCourseUnitId] : [],
+    role === "student" && !accessLoading && hasCourseAccess,
+  );
+  const progress = canonicalCourseUnitId ? courseProgress[canonicalCourseUnitId] : undefined;
 
   const [courseProduct, setCourseProduct] = useState<MarketplaceProduct | null>(null);
   useEffect(() => {
@@ -269,32 +264,26 @@ export default function CourseUnitDetailsPage() {
 
   return (
     <main className="min-h-screen bg-slate-50">
-      <section className="bg-blue-700 text-white">
-        <Container className="grid gap-10 py-16 lg:grid-cols-2 lg:items-center">
+      <section className="bg-brand-secondary text-white">
+        <Container className="grid gap-10 py-8 md:py-12 lg:grid-cols-2 lg:items-center">
           <div>
-            <p className="font-semibold uppercase tracking-wide text-blue-100">
+            <p className="font-semibold uppercase tracking-wide text-slate-200">
               {courseUnit.programmeTitle}
             </p>
 
-            <h1 className="mt-4 text-5xl font-extrabold leading-tight">
+            <h1 className="mt-4 break-words text-3xl md:text-5xl font-extrabold leading-tight">
               {courseUnit.title}
             </h1>
 
-            <p className="mt-6 text-lg leading-8 text-blue-100">
+            <p className="mt-4 text-base leading-7 md:text-lg text-slate-200">
               {courseUnit.description}
             </p>
 
-            {role === "student" && hasCourseAccess && <div className="mt-6 rounded-xl bg-white/10 p-4">
-              {progressLoading ? <p>Loading course progress…</p> : !progress || progress.unavailable ? <p>Course progress unavailable</p> : !progress.totalLessons ? <p>No published lessons yet</p> : <>
-                <div className="flex justify-between gap-3 font-semibold"><span>Course progress</span><span>{Math.round(100 * (progress.completedLessons ?? 0) / progress.totalLessons)}%</span></div>
-                <progress className="mt-2 h-3 w-full accent-green-400" aria-label="Course completion" max={progress.totalLessons} value={progress.completedLessons ?? 0} />
-                <p className="mt-1 text-sm text-blue-100">{progress.completedLessons ?? 0} of {progress.totalLessons} lessons completed</p>
-              </>}
-            </div>}
+            {role === "student" && hasCourseAccess && <div className="mt-6 max-w-lg rounded-xl bg-white p-4"><LearningProgress counts={progress} loading={progressLoading} label={courseUnit.title + " lesson progress"} /></div>}
             <div className="mt-8 flex flex-wrap gap-4">
               <Button
                 onClick={handlePrimaryAction}
-                className="bg-white text-blue-700 hover:bg-slate-100"
+                className="border-white bg-white text-brand-navy hover:border-white hover:bg-slate-100"
               >
                 {!currentUser
                   ? "Sign In to Access"
@@ -303,10 +292,10 @@ export default function CourseUnitDetailsPage() {
                     : "Access Not Assigned"}
               </Button>
 
-              <Link to="/courses">
+              <Link to={role === "student" && hasCourseAccess ? "/student/course-units" : "/courses"}>
                 <Button
                   variant="outline"
-                  className="border-white text-white hover:border-white hover:text-white"
+                  className="border-white/40 bg-white/10 text-white hover:border-white hover:bg-white/20 hover:text-white"
                 >
                   Back to Course Units
                 </Button>
@@ -322,7 +311,7 @@ export default function CourseUnitDetailsPage() {
                 event.currentTarget.src =
                   "https://placehold.co/900x600/1D4ED8/FFFFFF?text=Medical+Elites";
               }}
-              className="h-80 w-full rounded-2xl object-cover"
+              className="h-52 w-full rounded-2xl md:h-80 object-cover"
             />
           </div>
         </Container>
@@ -393,7 +382,7 @@ export default function CourseUnitDetailsPage() {
 
             <p className="mt-4 leading-7 text-slate-600">
               Each module includes lessons, video support, notes, and a quiz.
-              Learners must score at least 80% to unlock the next module.
+              Each module follows its configured assessment and progression requirements.
             </p>
 
             {hasCourseAccess || hasElevatedAccess ? (
@@ -433,8 +422,7 @@ export default function CourseUnitDetailsPage() {
             </h2>
 
             <p className="mt-2 text-slate-600">
-              Start with Module 1. Other modules unlock after passing the
-              previous module assessment with at least 80%.
+              Start with your first available module. Other modules unlock when their progression requirements are met.
             </p>
           </div>
 
@@ -497,7 +485,7 @@ function Info({
 }) {
   return (
     <div className="flex items-center gap-3 rounded-xl bg-slate-100 p-4">
-      <div className="text-blue-700">{icon}</div>
+      <div className="text-brand-link">{icon}</div>
 
       <div>
         <p className="text-sm text-slate-500">{label}</p>

@@ -90,7 +90,7 @@ export default function StudentLayout({ children }: Props) {
   const [open, setOpen] = useState(false);
   const location = useLocation();
   const segments = location.pathname.split("/").filter(Boolean);
-  return <div className="min-h-screen bg-slate-100">
+  return <div className="min-h-screen bg-brand-canvas">
     <div className="flex min-h-screen">
       <aside className="sticky top-0 hidden h-screen w-72 shrink-0 lg:block"><Sidebar/></aside>
       {open && <div className="fixed inset-0 z-50 lg:hidden">
@@ -102,10 +102,10 @@ export default function StudentLayout({ children }: Props) {
       </div>}
       <main id="main-content" className="min-w-0 flex-1">
         <header className="sticky top-0 z-30 border-b bg-white/95 px-4 py-4 backdrop-blur sm:px-6 lg:px-10">
-          <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-4">
-            <div className="flex min-w-0 items-center gap-3">
-              <button type="button" aria-label="Open student navigation" onClick={() => setOpen(true)} className="rounded-xl border border-slate-200 p-2.5 text-slate-700 lg:hidden"><Menu size={22}/></button>
-              <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-sm text-slate-500">
+          <div className="mx-auto flex max-w-[1600px] items-center justify-between gap-2 sm:gap-4">
+            <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+              <button type="button" aria-label="Open student navigation" aria-expanded={open} onClick={() => setOpen(true)} className="shrink-0 rounded-xl border border-slate-200 p-2.5 text-brand-link lg:hidden"><Menu size={22}/></button>
+              <nav aria-label="Breadcrumb" className="hidden min-w-0 items-center gap-1 text-sm text-slate-500 sm:flex">
                 <Link to="/dashboard" className="font-semibold text-brand-link"><GraduationCap size={18}/></Link>
                 {segments.map((segment, index) => <span key={`${segment}-${index}`} className="flex min-w-0 items-center gap-1"><ChevronRight size={14}/><span className="truncate capitalize text-slate-700">{labels[segment] ?? segment.replaceAll("-", " ")}</span></span>)}
               </nav>
@@ -113,8 +113,8 @@ export default function StudentLayout({ children }: Props) {
             <HeaderActions/>
           </div>
         </header>
-        <div className="pb-20 lg:pb-0">{children}</div>
-        <nav aria-label="Student mobile navigation" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-white px-2 py-2 shadow-2xl lg:hidden">{[{name:"Home",path:"/dashboard",icon:Home},{name:"Learn",path:"/student/course-units",icon:BookOpen},{name:"Seminars",path:"/seminar",icon:Trophy},{name:"Market",path:"/student/marketplace",icon:ShoppingBag},{name:"Library",path:"/student/library",icon:Library}].map(item=>{const Icon=item.icon;return <NavLink key={item.path} to={item.path} className={({isActive})=>`flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-xs font-bold ${isActive?"bg-brand-soft text-brand-link":"text-slate-600"}`}><Icon size={19}/><span>{item.name}</span></NavLink>})}</nav>
+        <div className="pb-[calc(5rem+env(safe-area-inset-bottom))] lg:pb-0">{children}</div>
+        <nav aria-label="Student mobile navigation" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-white px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] shadow-2xl lg:hidden">{[{name:"Home",path:"/dashboard",icon:Home},{name:"Learn",path:"/student/course-units",icon:BookOpen},{name:"Seminars",path:"/seminar",icon:Trophy},{name:"Market",path:"/student/marketplace",icon:ShoppingBag},{name:"Library",path:"/student/library",icon:Library}].map(item=>{const Icon=item.icon;return <NavLink key={item.path} to={item.path} className={({isActive})=>`flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-xs font-bold ${isActive?"bg-brand-soft text-brand-link":"text-slate-600"}`}><Icon size={19}/><span>{item.name}</span></NavLink>})}</nav>
       </main>
     </div>
 </div>;

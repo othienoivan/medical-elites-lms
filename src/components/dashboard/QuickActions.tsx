@@ -7,7 +7,7 @@ export type QuickAction = {
   onClick: () => void;
 };
 
-export default function QuickActions({ actions }: { actions: QuickAction[] }) {
+export default function QuickActions({ actions, academic = false }: { actions: QuickAction[]; academic?: boolean }) {
   return (
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
       {actions.map((action) => {
@@ -17,9 +17,9 @@ export default function QuickActions({ actions }: { actions: QuickAction[] }) {
             key={action.label}
             type="button"
             onClick={action.onClick}
-            className="group flex min-h-20 items-center gap-4 rounded-2xl border border-slate-200 bg-slate-50 p-4 text-left transition hover:-translate-y-0.5 hover:border-blue-300 hover:bg-blue-50 hover:shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            className={`group flex min-w-0 min-h-20 items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-left transition hover:shadow-sm focus-visible:ring-2 ${academic ? "hover:border-brand-border hover:bg-brand-soft focus-visible:ring-brand-primary" : "hover:border-blue-300 hover:bg-blue-50 focus-visible:ring-blue-500"}`}
           >
-            <span className="rounded-xl bg-white p-3 text-blue-700 shadow-sm transition group-hover:bg-blue-700 group-hover:text-white">
+            <span className={`shrink-0 rounded-xl bg-white p-3 shadow-sm transition ${academic ? "text-brand-link group-hover:bg-brand-primary group-hover:text-brand-on-primary" : "text-blue-700 group-hover:bg-blue-700 group-hover:text-white"}`}>
               <Icon size={21} />
             </span>
             <span>
