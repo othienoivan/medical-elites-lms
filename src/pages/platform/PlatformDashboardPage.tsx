@@ -28,6 +28,14 @@ export default function PlatformDashboardPage() {
       <PlatformMetric label="Open support" value={value(data?.supportOpen)} helper="Open and in-progress tickets" icon={LifeBuoy}/>
       <PlatformMetric label="AI requests" value={value(data?.aiRequests)} helper="Recorded Medi / AI usage" icon={Sparkles}/>
     </div>
+    {data?.aiUsage && <div className="mt-6"><PlatformCard title="Medi model usage" description="All recorded requests; cost estimates use uncached list rates, not provider invoices. Legacy and unknown-price requests may be excluded from costs.">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <PlatformMetric label="Recorded tokens" value={value(data.aiUsage.tokens)} icon={Sparkles}/>
+        <PlatformMetric label="Estimated API cost" value={`USD ${data.aiUsage.estimatedCostUsd.toFixed(4)}`} icon={CircleDollarSign}/>
+        <PlatformMetric label="Requests with cost data" value={`${data.aiUsage.costedRequests} / ${data.aiRequests}`} icon={Activity}/>
+      </div>
+      <div className="mt-4 overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b"><th className="p-2">Model</th><th className="p-2">Requests</th><th className="p-2">Tokens</th><th className="p-2">Est. USD</th></tr></thead><tbody>{data.aiUsage.byModel.map(row => <tr key={row.model} className="border-b"><td className="p-2 font-medium">{row.model}</td><td className="p-2">{row.requests.toLocaleString()}</td><td className="p-2">{row.tokens.toLocaleString()}</td><td className="p-2">{row.costedRequests ? row.estimatedCostUsd.toFixed(4) : "Not recorded"}</td></tr>)}</tbody></table></div>
+    </PlatformCard></div>}
     <div className="mt-6 grid gap-6 xl:grid-cols-3">
       <PlatformCard title="Platform composition" description="Live academic and account records" className="xl:col-span-1">
         <div className="space-y-3 text-sm">

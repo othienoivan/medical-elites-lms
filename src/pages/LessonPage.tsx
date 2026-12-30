@@ -7,6 +7,7 @@ import {
   Download,
   FileText,
   PlayCircle,
+  Sparkles,
 } from "lucide-react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
@@ -347,6 +348,10 @@ export default function LessonPage() {
           <section className="lg:col-span-3">
             <Card>
               {scope?.role === "student" && <p className="mb-3 text-xs text-slate-500">{studyTimeError ? "Study time could not be saved. Your lesson remains available." : "Active study time is recorded for your tutor while you use this lesson."}</p>}
+              {scope?.role === "student" && unlockedLessonIds.includes(activeLesson.id) && <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-100 bg-indigo-50 p-3">
+                <div><p className="font-semibold text-indigo-900">Study this lesson with Medi</p><p className="text-xs text-indigo-700">Open the assistant with the lesson title and visible learning objectives.</p></div>
+                <Button variant="outline" onClick={() => navigate("/ai-assistant", { state: { lessonContext: [`Lesson: ${activeLesson.title}`, ...lessonBlocks.filter(block => block.type === "objective").map(block => block.content || "")].join("\n").slice(0, 12000) } })}><Sparkles size={17} /> Ask Medi</Button>
+              </div>}
               <LessonViewer blocks={lessonBlocks} lessonId={activeLesson.id} courseUnitId={activeLesson.courseUnitId || activeLesson.courseId} />
 
               <div className="mt-8 flex flex-col gap-3 border-t border-slate-200 pt-6 md:flex-row md:justify-between">

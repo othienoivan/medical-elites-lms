@@ -59,7 +59,7 @@ export async function createQuizAttempt(
     const aiMarker = httpsCallable<
       { attemptId: string },
       AiMarkedAttemptResult
-    >(functions, "aiMarkEssayAttempt");
+    >(functions, "aiMarkEssayAttempt", { timeout: 240_000 });
     const marking = await aiMarker({ attemptId: result.data.attemptId });
     return { ...result.data, aiMarking: marking.data };
   } catch (error) {

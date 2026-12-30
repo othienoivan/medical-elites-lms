@@ -74,7 +74,7 @@ export default function ExaminationSubmissionsPage() {
       }
       const authoritativeGuide = exam.uploadedMarkingGuideExtractedText?.trim() || exam.generatedMarkingGuideText?.trim() || "";
       const response = await generateAiResponse({
-        mode: "tutor_marking_guide",
+        mode: "examination_marking",
         prompt: [
           `Assess this student's examination responses out of ${item.totalMarks} marks.`,
           authoritativeGuide
@@ -87,11 +87,13 @@ export default function ExaminationSubmissionsPage() {
           `EXAMINATION:\n${exam.uploadedExamExtractedText || ""}`,
           `AUTHORITATIVE MARKING GUIDE:\n${authoritativeGuide || "Not supplied — derive appropriate answers"}`,
           `STUDENT ANSWERS:\n${item.answerText}`,
-        ].join("\n\n").slice(0, 45000),
+        ].join("\n\n"),
       });
       const parsed = JSON.parse(response.text.replace(/^```json\s*/i, "").replace(/```$/i, "").trim()) as { score?: number; feedback?: string };
-      const score = Math.min(Math.max(0, Number(parsed.score) || 0), item.totalMarks);
-      await saveAiExaminationMarkingSuggestion(item.id, score, String(parsed.feedback || "AI review completed."));
+      if (typeof parsed.score !== "number" || !Number.isFinite(parsed.score) || parsed.score < 0 || parsed.score > item.totalMarks || typeof parsed.feedback !== "string" || !parsed.feedback.trim()) {
+        throw new Error("AI returned an invalid marking draft. Please retry or mark manually.");
+      }
+      await saveAiExaminationMarkingSuggestion(item.id, parsed.score, parsed.feedback);
       await load();
     } catch (error) {
       console.error(error);

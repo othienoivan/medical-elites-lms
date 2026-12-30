@@ -9,6 +9,7 @@ const uid = () => crypto.randomUUID();
 const MAX_CONTEXT_CHARS = 55_000;
 
 function numberOrUndefined(value: unknown): number | undefined {
+  if (value === null || value === undefined || (typeof value === "string" && !value.trim()) || typeof value === "boolean") return undefined;
   const numeric = typeof value === "number" ? value : Number(value);
   return Number.isFinite(numeric) && numeric >= 0 ? numeric : undefined;
 }
@@ -116,6 +117,6 @@ export async function analyseCurriculumWithAi(
     analysisMethod: "ai",
     aiProvider: "OpenAI",
     analysisDurationMs: Math.round(performance.now() - analysisStartedAt),
-    warnings: strings(parsed.warnings),
+    warnings: [...strings(parsed.warnings), ...(sourceText.length > MAX_CONTEXT_CHARS ? ["Only the first 55,000 characters were analyzed. Review the remaining pages separately before importing."] : [])],
   };
 }
