@@ -1,5 +1,7 @@
 import { ArrowLeft, BookOpen, GraduationCap, Lock } from "lucide-react";
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { getCourseProgress, type CourseProgress } from "../firebase/learningAnalytics";
+import useAuth from "../hooks/useAuth";
 import { useNavigate } from "react-router-dom";
 
 import Button from "../components/ui/Button";
@@ -28,6 +30,24 @@ export default function MyCoursesPage() {
   }, [courseUnitIds, courseUnits, programmeIds, publicCourseUnits]);
 
   const loading = coursesLoading || publicLoading || accessLoading;
+  const { currentUser } = useAuth();
+  const idsKey = JSON.stringify(assignedCourseUnits.map(c => c.id).sort());
+  const [progress, setProgress] = useState<Record<string, CourseProgress>>({});
+  const [progressLoading, setProgressLoading] = useState(true);
+  useEffect(() => {
+    let active = true;
+    setProgress({});
+    if (loading || !currentUser?.uid) return;
+    const ids: string[] = JSON.parse(idsKey);
+    setProgressLoading(true);
+    const chunks = Array.from({ length: Math.ceil(ids.length / 20) }, (_, i) => ids.slice(i * 20, i * 20 + 20));
+    void Promise.allSettled(chunks.map(getCourseProgress)).then(results => {
+      if (!active) return;
+      setProgress(Object.fromEntries(results.flatMap(result => result.status === "fulfilled" ? result.value.map(c => [c.courseUnitId, c]) : [])));
+      setProgressLoading(false);
+    });
+    return () => { active = false; };
+  }, [idsKey, loading, currentUser?.uid]);
 
   return (
     <main className="min-h-screen bg-slate-100">
@@ -91,7 +111,7 @@ export default function MyCoursesPage() {
         ) : (
           <div className="grid gap-8 md:grid-cols-2 xl:grid-cols-4">
             {assignedCourseUnits.map((courseUnit) => (
-              <CourseCard key={courseUnit.id} course={courseUnit} />
+              <CourseCard key={courseUnit.id} course={courseUnit} showProgress progress={progress[courseUnit.id]} progressLoading={progressLoading} />
             ))}
           </div>
         )}

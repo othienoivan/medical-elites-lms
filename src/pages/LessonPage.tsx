@@ -22,6 +22,7 @@ import useAccessScope from "../hooks/useAccessScope";
 import useQuizzes from "../hooks/useQuizzes";
 import { getQuizAttemptsByStudent } from "../firebase/quizAttempts";
 import useAuth from "../hooks/useAuth";
+import useLessonStudyTime from "../hooks/useLessonStudyTime";
 import type { QuizAttempt } from "../models/QuizAttempt";
 
 export default function LessonPage() {
@@ -100,6 +101,7 @@ export default function LessonPage() {
   }, [scope?.role, currentUser?.uid]);
 
   const activeLesson = lessons[activeLessonIndex];
+  const studyTimeError = useLessonStudyTime(!loading && scope?.role === "student" && activeLesson && unlockedLessonIds.includes(activeLesson.id) ? activeLesson.id : undefined, currentUser?.uid);
   const moduleQuiz = quizzes.find(quiz => quiz.moduleId === moduleId && quiz.status === "published" && !quiz.lessonId && quiz.assessmentType !== "lesson-quiz");
   const activeLessonCompleted = Boolean(activeLesson && completedLessonIds.includes(activeLesson.id));
   const activeLessonQuizRequired = Boolean(
@@ -344,6 +346,7 @@ export default function LessonPage() {
 
           <section className="lg:col-span-3">
             <Card>
+              {scope?.role === "student" && <p className="mb-3 text-xs text-slate-500">{studyTimeError ? "Study time could not be saved. Your lesson remains available." : "Active study time is recorded for your tutor while you use this lesson."}</p>}
               <LessonViewer blocks={lessonBlocks} lessonId={activeLesson.id} courseUnitId={activeLesson.courseUnitId || activeLesson.courseId} />
 
               <div className="mt-8 flex flex-col gap-3 border-t border-slate-200 pt-6 md:flex-row md:justify-between">

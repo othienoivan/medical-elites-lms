@@ -10,6 +10,7 @@ import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto
 import { lessonNoteAccess } from "./lessonNoteAccess";
 
 export { getInstitutionTutorMemberships, setInstitutionTutorAccess, removeTutorFromInstitution } from "./institutionTutors";
+export { recordLessonStudyTime, getStudentCourseProgress, getTutorLearningAnalytics } from "./learningAnalytics";
 
 initializeApp();
 

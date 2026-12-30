@@ -91,6 +91,7 @@ const ManualMarkingPage = lazy(() => import("../pages/ManualMarkingPage"));
 const TutorGradebookPage = lazy(() => import("../pages/TutorGradebookPage"));
 const AutomaticGradebookPage = lazy(() => import("../pages/AutomaticGradebookPage"));
 const StudentPerformancePage = lazy(() => import("../pages/StudentPerformancePage"));
+const TutorLearningAnalyticsPage = lazy(() => import("../pages/TutorLearningAnalyticsPage"));
 const ClassAnalyticsPage = lazy(() => import("../pages/ClassAnalyticsPage"));
 const UnauthorizedPage = lazy(() => import("../pages/UnauthorizedPage"));
 const AttendanceManagerPage = lazy(() => import("../pages/AttendanceManagerPage"));
@@ -943,6 +944,7 @@ export default function AppRouter() {
     </ProtectedRoute>
   }
 />
+        <Route path="/tutor/learning-analytics" element={<ProtectedRoute allowedRoles={TUTOR_ROLES}><TutorLearningAnalyticsPage /></ProtectedRoute>} />
         <Route
           path="/tutor/class-analytics"
           element={
