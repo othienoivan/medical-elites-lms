@@ -1,3 +1,4 @@
+import PortalBrand from "../ui/PortalBrand";
 import { useState, type ReactNode } from "react";
 import {
   BarChart3,
@@ -193,18 +194,17 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   }
 
   return (
-    <div className="flex h-full flex-col bg-slate-950 text-white">
-      <div className="border-b border-slate-800 p-6">
+    <div className="flex h-full flex-col bg-brand-secondary text-white">
+      <div className="border-b border-white/15 p-5">
         <Link to="/tutor" onClick={onNavigate} className="block">
-          <h1 className="text-2xl font-bold text-blue-400">Medical Elites</h1>
-          <p className="mt-1 text-sm text-slate-400">Academic Management Portal</p>
+          <PortalBrand portal="Academic Management Portal" />
         </Link>
       </div>
 
       <nav className="flex-1 space-y-6 overflow-y-auto p-4">
         {navigationGroups.map((group) => (
           <div key={group.title}>
-            <p className="mb-2 px-3 text-xs font-bold uppercase tracking-wider text-slate-500">
+            <p className="mb-2 px-3 text-xs font-bold uppercase tracking-wider text-slate-400">
               {group.title}
             </p>
 
@@ -221,8 +221,8 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
                     className={({ isActive }) =>
                       `flex min-h-11 items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${
                         isActive
-                          ? "bg-blue-700 text-white shadow-lg shadow-blue-950/30"
-                          : "text-slate-300 hover:bg-slate-800 hover:text-white"
+                          ? "bg-brand-primary text-brand-on-primary shadow-sm"
+                          : "text-slate-200 hover:bg-white/10 hover:text-white"
                       }`
                     }
                   >
@@ -235,7 +235,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
           </div>
         ))}
       </nav>
-      <div className="border-t border-slate-800 p-4">
+      <div className="border-t border-white/15 p-4">
         <button type="button" onClick={handleLogout} className="flex min-h-11 w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold text-red-300 transition hover:bg-red-950/40 hover:text-red-200">
           <LogOut size={18} aria-hidden="true" />
           <span>Logout</span>
@@ -342,7 +342,7 @@ export default function TutorLayout({ title, subtitle, children }: Props) {
                   end={item.path === "/tutor"}
                   className={({ isActive }) =>
                     `flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-xs font-bold ${
-                      isActive ? "bg-blue-50 text-blue-700" : "text-slate-600"
+                      isActive ? "bg-brand-soft text-brand-link" : "text-slate-600"
                     }`
                   }
                 >

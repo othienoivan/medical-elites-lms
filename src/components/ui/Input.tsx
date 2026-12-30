@@ -8,7 +8,7 @@ export default function Input({
 }: InputProps) {
   return (
     <input
-      className={`w-full rounded-xl border border-slate-300 px-4 py-3 outline-none transition focus:border-blue-700 focus:ring-2 focus:ring-blue-200 ${className}`}
+      className={`w-full rounded-xl border border-slate-300 px-4 py-3 outline-none transition focus:border-brand-primary focus:ring-2 focus:ring-brand-border ${className}`}
       {...props}
     />
   );

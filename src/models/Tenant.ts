@@ -1,3 +1,4 @@
+import type { TenantBranding } from "../branding/identity";
 import type { Timestamp } from "firebase/firestore";
 
 export type TenantType = "institution" | "independent_tutor" | "platform";
@@ -22,6 +23,7 @@ export interface Tenant {
   planId: string;
   legacyInstitutionId?: string;
   logoUrl?: string;
+  branding?: TenantBranding;
   countryCode?: string;
   currency?: string;
   createdAt?: Date | Timestamp | null;

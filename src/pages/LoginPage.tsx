@@ -149,11 +149,11 @@ export default function LoginPage() {
 
   return (
     <PublicLayout>
-      <div className="bg-slate-100 px-6 py-12">
+      <div className="bg-brand-canvas px-4 py-10 sm:px-6 sm:py-14">
         <div className="mx-auto max-w-5xl">
           <div className="text-center">
             <div className="flex justify-center"><Logo /></div>
-            <h1 className="mt-6 text-4xl font-extrabold text-slate-950">Choose your login portal</h1>
+            <h1 className="mt-6 text-3xl font-extrabold tracking-tight text-brand-navy sm:text-4xl">Choose your login portal</h1>
             <p className="mt-3 text-slate-600">Select the role assigned to your account before signing in.</p>
           </div>
 
@@ -162,17 +162,18 @@ export default function LoginPage() {
               <button
                 key={role}
                 type="button"
+                aria-pressed={selectedRole === role}
                 onClick={() => { setSelectedRole(role); setError(""); }}
-                className={`rounded-2xl border p-5 text-left transition ${selectedRole === role ? "border-blue-700 bg-blue-50 ring-2 ring-blue-100" : "border-slate-200 bg-white hover:border-blue-300 hover:shadow-md"}`}
+                className={`rounded-2xl border p-5 text-left transition ${selectedRole === role ? "border-brand-primary bg-brand-soft ring-2 ring-brand-border/50" : "border-slate-200 bg-white hover:border-brand-border hover:shadow-md"}`}
               >
-                <Icon className="text-blue-700" size={28} />
+                <Icon className="text-brand-link" size={28} />
                 <p className="mt-4 text-lg font-bold text-slate-950">{title} Portal</p>
                 <p className="mt-2 text-sm leading-6 text-slate-600">{description}</p>
               </button>
             ))}
           </div>
 
-          <Card className="mx-auto mt-8 w-full max-w-md">
+          <Card className="mx-auto mt-8 w-full max-w-md border-t-4 border-t-brand-gold shadow-lg shadow-slate-900/5">
             <h2 className="text-center text-2xl font-bold text-slate-950">{selectedRole.charAt(0).toUpperCase() + selectedRole.slice(1)} Login</h2>
             {error && <div className="mt-5 rounded-lg border border-red-200 bg-red-50 p-3 text-red-700">{error}</div>}
             {passwordResetMessage && <div className="mt-5 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-800">{passwordResetMessage}</div>}
@@ -181,7 +182,7 @@ export default function LoginPage() {
               <label className="block"><span className="mb-2 block font-medium text-slate-700">Email Address</span><Input type="email" placeholder="you@example.com" value={email} onChange={(e) => setEmail(e.target.value)} required /></label>
               <label className="block"><span className="mb-2 block font-medium text-slate-700">Password</span><Input type="password" placeholder="Enter your password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
               <div className="-mt-2 text-right">
-                <button type="button" onClick={() => void handleForgotPassword()} disabled={resettingPassword} className="text-sm font-semibold text-blue-700 hover:underline disabled:opacity-50">
+                <button type="button" onClick={() => void handleForgotPassword()} disabled={resettingPassword} className="text-sm font-semibold text-brand-link hover:underline disabled:opacity-50">
                   {resettingPassword ? "Sending reset link..." : "Forgot password?"}
                 </button>
               </div>
@@ -189,7 +190,7 @@ export default function LoginPage() {
             </form>
 
             <p className="mt-6 text-center text-sm text-slate-600">
-              Don&apos;t have an account? <Link to={`/register?role=${selectedRole}${returnPath ? `&redirect=${encodeURIComponent(returnPath)}` : ""}`} className="font-semibold text-blue-700 hover:underline">Register or request access</Link>
+              Don&apos;t have an account? <Link to={`/register?role=${selectedRole}${returnPath ? `&redirect=${encodeURIComponent(returnPath)}` : ""}`} className="font-semibold text-brand-link hover:underline">Register or request access</Link>
             </p>
           </Card>
         </div>

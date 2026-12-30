@@ -1,3 +1,4 @@
+import PortalBrand from "../ui/PortalBrand";
 import { useState, type ReactNode } from "react";
 import {
   Bell, BookOpen, CalendarCheck, CalendarDays, ChevronRight, ClipboardCheck,
@@ -59,26 +60,25 @@ const labels: Record<string, string> = {
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const navigate = useNavigate();
   async function logout() { await logoutUser(); navigate("/login", { replace: true }); }
-  return <div className="flex h-full flex-col bg-slate-950 text-white">
-    <div className="border-b border-slate-800 p-6">
+  return <div className="flex h-full flex-col bg-brand-secondary text-white">
+    <div className="border-b border-white/15 p-5">
       <Link to="/dashboard" onClick={onNavigate} className="block">
-        <h1 className="text-2xl font-bold text-blue-400">Medical Elites</h1>
-        <p className="mt-1 text-sm text-slate-400">Student Learning Portal</p>
+        <PortalBrand portal="Student Learning Portal" />
       </Link>
     </div>
     <nav className="flex-1 space-y-6 overflow-y-auto p-4">
       {groups.map((group) => <div key={group.title}>
-        <p className="mb-2 px-3 text-xs font-bold uppercase tracking-wider text-slate-500">{group.title}</p>
+        <p className="mb-2 px-3 text-xs font-bold uppercase tracking-wider text-slate-400">{group.title}</p>
         <div className="space-y-1">{group.items.map((item) => {
           const Icon = item.icon;
           return <NavLink key={item.path} to={item.path} end={item.end} onClick={onNavigate}
-            className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${isActive ? "bg-blue-700 text-white shadow-lg shadow-blue-950/30" : "text-slate-300 hover:bg-slate-800 hover:text-white"}`}>
+            className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${isActive ? "bg-brand-primary text-brand-on-primary shadow-sm" : "text-slate-200 hover:bg-white/10 hover:text-white"}`}>
             <Icon size={18}/><span>{item.name}</span>
           </NavLink>;
         })}</div>
       </div>)}
     </nav>
-    <div className="border-t border-slate-800 p-4">
+    <div className="border-t border-white/15 p-4">
       <button type="button" onClick={() => void logout()} className="flex min-h-11 w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold text-red-300 hover:bg-red-950/40">
         <LogOut size={18}/> Logout
       </button>
@@ -106,7 +106,7 @@ export default function StudentLayout({ children }: Props) {
             <div className="flex min-w-0 items-center gap-3">
               <button type="button" aria-label="Open student navigation" onClick={() => setOpen(true)} className="rounded-xl border border-slate-200 p-2.5 text-slate-700 lg:hidden"><Menu size={22}/></button>
               <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1 text-sm text-slate-500">
-                <Link to="/dashboard" className="font-semibold text-blue-700"><GraduationCap size={18}/></Link>
+                <Link to="/dashboard" className="font-semibold text-brand-link"><GraduationCap size={18}/></Link>
                 {segments.map((segment, index) => <span key={`${segment}-${index}`} className="flex min-w-0 items-center gap-1"><ChevronRight size={14}/><span className="truncate capitalize text-slate-700">{labels[segment] ?? segment.replaceAll("-", " ")}</span></span>)}
               </nav>
             </div>
@@ -114,7 +114,7 @@ export default function StudentLayout({ children }: Props) {
           </div>
         </header>
         <div className="pb-20 lg:pb-0">{children}</div>
-        <nav aria-label="Student mobile navigation" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-white px-2 py-2 shadow-2xl lg:hidden">{[{name:"Home",path:"/dashboard",icon:Home},{name:"Learn",path:"/student/course-units",icon:BookOpen},{name:"Seminars",path:"/seminar",icon:Trophy},{name:"Market",path:"/student/marketplace",icon:ShoppingBag},{name:"Library",path:"/student/library",icon:Library}].map(item=>{const Icon=item.icon;return <NavLink key={item.path} to={item.path} className={({isActive})=>`flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-xs font-bold ${isActive?"bg-blue-50 text-blue-700":"text-slate-600"}`}><Icon size={19}/><span>{item.name}</span></NavLink>})}</nav>
+        <nav aria-label="Student mobile navigation" className="fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t bg-white px-2 py-2 shadow-2xl lg:hidden">{[{name:"Home",path:"/dashboard",icon:Home},{name:"Learn",path:"/student/course-units",icon:BookOpen},{name:"Seminars",path:"/seminar",icon:Trophy},{name:"Market",path:"/student/marketplace",icon:ShoppingBag},{name:"Library",path:"/student/library",icon:Library}].map(item=>{const Icon=item.icon;return <NavLink key={item.path} to={item.path} className={({isActive})=>`flex min-h-12 flex-col items-center justify-center gap-1 rounded-xl text-xs font-bold ${isActive?"bg-brand-soft text-brand-link":"text-slate-600"}`}><Icon size={19}/><span>{item.name}</span></NavLink>})}</nav>
       </main>
     </div>
 </div>;

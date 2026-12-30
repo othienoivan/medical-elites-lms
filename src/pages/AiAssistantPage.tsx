@@ -170,14 +170,14 @@ export default function AiAssistantPage() {
 
   const content = (
     <>
-      <section className="mb-8 rounded-3xl bg-gradient-to-r from-indigo-700 via-blue-700 to-cyan-700 p-8 text-white">
+      <section className="mb-8 rounded-3xl bg-gradient-to-r from-brand-navy via-[#123b51] to-[#0F766E] p-8 text-white">
         <div className="flex items-start gap-4">
           <div className="rounded-2xl bg-white/15 p-4">
             <Sparkles size={34} />
           </div>
           <div>
             <h1 className="text-3xl font-bold">Medical Elites AI Assistant</h1>
-            <p className="mt-2 max-w-3xl text-blue-100">
+            <p className="mt-2 max-w-3xl text-teal-100">
               {isTutor
                 ? "Generate teaching and assessment materials, then review every output before publishing."
                 : "Study with guided explanations, revision questions, summaries, and feedback."}
@@ -198,11 +198,11 @@ export default function AiAssistantPage() {
               disabled={loading}
               className={`rounded-2xl border p-5 text-left transition hover:-translate-y-1 hover:shadow-lg ${
                 selected
-                  ? "border-blue-600 bg-blue-50 ring-2 ring-blue-200"
+                  ? "border-brand-primary bg-brand-soft ring-2 ring-brand-border"
                   : "border-slate-200 bg-white"
               }`}
             >
-              <Icon className="text-blue-700" size={28} />
+              <Icon className="text-brand-link" size={28} />
               <h2 className="mt-4 font-bold text-slate-950">{template.title}</h2>
               <p className="mt-2 text-sm text-slate-600">{template.description}</p>
             </button>
@@ -225,7 +225,7 @@ export default function AiAssistantPage() {
               value={prompt}
               onChange={(event) => setPrompt(event.target.value)}
               rows={10}
-              className="w-full rounded-2xl border border-slate-300 p-4 outline-none focus:border-blue-600"
+              className="w-full rounded-2xl border border-slate-300 p-4 outline-none focus:border-brand-primary"
               placeholder={history.length ? "Ask a follow-up question…" : "Ask the AI assistant…"}
               disabled={loading}
               maxLength={12000}
@@ -240,7 +240,7 @@ export default function AiAssistantPage() {
               value={context}
               onChange={(event) => setContext(event.target.value)}
               rows={5}
-              className="w-full rounded-2xl border border-slate-300 p-4 outline-none focus:border-blue-600"
+              className="w-full rounded-2xl border border-slate-300 p-4 outline-none focus:border-brand-primary"
               placeholder="Paste anonymized notes, learning objectives, questions, or class data."
               disabled={loading}
               maxLength={45000}
