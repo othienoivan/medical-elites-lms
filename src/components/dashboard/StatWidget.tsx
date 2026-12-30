@@ -5,6 +5,7 @@ const tones = {
   green: "bg-emerald-100 text-emerald-700",
   amber: "bg-amber-100 text-amber-700",
   purple: "bg-violet-100 text-violet-700",
+  academic: "bg-brand-soft text-brand-link",
   teal: "bg-teal-100 text-teal-700",
   rose: "bg-rose-100 text-rose-700",
 };
@@ -32,7 +33,7 @@ export default function StatWidget({
           <p className="mt-2 text-3xl font-bold tracking-tight text-slate-950">{value}</p>
           {helper && <p className="mt-2 text-xs text-slate-500">{helper}</p>}
         </div>
-        <div className={`rounded-2xl p-3 ${tones[tone]}`}>
+        <div className={`shrink-0 rounded-xl p-3 ${tones[tone]}`}>
           <Icon size={24} />
         </div>
       </div>

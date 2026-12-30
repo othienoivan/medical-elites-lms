@@ -54,3 +54,9 @@ button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
 .medical-rich-text p.is-editor-empty:first-child::before { color: #94a3b8; content: attr(data-placeholder); float: left; height: 0; pointer-events: none; }
 .editor-text-button { border-radius: .5rem; padding: .45rem .65rem; font-size: .75rem; font-weight: 700; color: #334155; }
 .editor-text-button:hover { background: white; color: #1d4ed8; }
+
+/* Native progress semantics retained for assistive technology. */
+.student-progress { display: block; appearance: none; border: 0; background: #e2e8f0; color: var(--brand-primary); }
+.student-progress::-webkit-progress-bar { background: #e2e8f0; border-radius: 999px; }
+.student-progress::-webkit-progress-value { background: var(--brand-primary); border-radius: 999px; }
+.student-progress::-moz-progress-bar { background: var(--brand-primary); border-radius: 999px; }

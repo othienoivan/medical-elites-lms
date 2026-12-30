@@ -94,7 +94,7 @@ export default function Button({
         />
       )}
 
-      <span>{loading ? "Please wait..." : children}</span>
+      <span className="inline-flex min-w-0 flex-wrap items-center justify-center gap-2">{loading ? "Please wait..." : children}</span>
     </button>
   );
 }

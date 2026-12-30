@@ -1,7 +1,7 @@
-import { ArrowLeft, BookOpen, GraduationCap, Lock } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
-import { getCourseProgress, type CourseProgress } from "../firebase/learningAnalytics";
-import useAuth from "../hooks/useAuth";
+import { ArrowLeft, BookOpen, GraduationCap, Search, ClipboardCheck } from "lucide-react";
+import { useMemo, useState } from "react";
+import { learningProgress } from "../branding/learningProgress";
+import useCourseProgress from "../hooks/useCourseProgress";
 import { useNavigate } from "react-router-dom";
 
 import Button from "../components/ui/Button";
@@ -30,45 +30,30 @@ export default function MyCoursesPage() {
   }, [courseUnitIds, courseUnits, programmeIds, publicCourseUnits]);
 
   const loading = coursesLoading || publicLoading || accessLoading;
-  const { currentUser } = useAuth();
-  const idsKey = JSON.stringify(assignedCourseUnits.map(c => c.id).sort());
-  const [progress, setProgress] = useState<Record<string, CourseProgress>>({});
-  const [progressLoading, setProgressLoading] = useState(true);
-  useEffect(() => {
-    let active = true;
-    setProgress({});
-    if (loading || !currentUser?.uid) return;
-    const ids: string[] = JSON.parse(idsKey);
-    setProgressLoading(true);
-    const chunks = Array.from({ length: Math.ceil(ids.length / 20) }, (_, i) => ids.slice(i * 20, i * 20 + 20));
-    void Promise.allSettled(chunks.map(getCourseProgress)).then(results => {
-      if (!active) return;
-      setProgress(Object.fromEntries(results.flatMap(result => result.status === "fulfilled" ? result.value.map(c => [c.courseUnitId, c]) : [])));
-      setProgressLoading(false);
-    });
-    return () => { active = false; };
-  }, [idsKey, loading, currentUser?.uid]);
+  const [search, setSearch] = useState("");
+  const filtered = assignedCourseUnits.filter(course => [course.title, course.code, course.programmeTitle].some(text => text?.toLowerCase().includes(search.trim().toLowerCase())));
+  const { progress, loading: progressLoading } = useCourseProgress(assignedCourseUnits.map(course => course.id), !loading && !error);
 
   return (
-    <main className="min-h-screen bg-slate-100">
-      <header className="border-b bg-white">
-        <Container className="flex flex-col gap-4 py-5 md:flex-row md:items-center md:justify-between">
+    <main className="min-h-screen bg-brand-canvas">
+      <header className="border-b border-white/10 bg-brand-secondary text-white">
+        <Container className="flex flex-col gap-4 py-8 md:flex-row md:items-center md:justify-between">
           <div>
             <button
               type="button"
               onClick={() => navigate("/dashboard")}
-              className="mb-2 flex items-center gap-2 text-sm font-semibold text-blue-700 hover:underline"
+              className="mb-2 flex items-center gap-2 text-sm font-semibold text-white/80 hover:text-white hover:underline"
             >
               <ArrowLeft size={16} />
               Back to Dashboard
             </button>
-            <h1 className="text-2xl font-bold text-slate-950">My Course Units</h1>
-            <p className="mt-1 text-slate-600">
+            <h1 className="text-3xl font-bold tracking-tight text-white">My Course Units</h1>
+            <p className="mt-2 text-slate-200">
               Course units assigned through your active academic enrolment.
             </p>
           </div>
 
-          <Button variant="outline" onClick={() => navigate("/assessments")}>
+          <Button variant="outline" onClick={() => navigate("/assessments") }><ClipboardCheck size={16} />
             View Assessments
           </Button>
         </Container>
@@ -79,17 +64,17 @@ export default function MyCoursesPage() {
           <SummaryCard
             icon={GraduationCap}
             label="Active Enrolments"
-            value={enrollments.length}
+            value={error ? "—" : loading ? "…" : enrollments.length}
           />
           <SummaryCard
             icon={BookOpen}
             label="Assigned Course Units"
-            value={assignedCourseUnits.length}
+            value={error ? "—" : loading ? "…" : assignedCourseUnits.length}
           />
           <SummaryCard
-            icon={Lock}
-            label="Access Mode"
-            value="Enrolment controlled"
+            icon={ClipboardCheck}
+            label="Course units with completed lessons"
+            value={error ? "—" : loading || progressLoading ? "…" : assignedCourseUnits.some(c => learningProgress(progress[c.id]).state === "unavailable") ? "—" : Object.values(progress).filter(p => (p.completedLessons ?? 0) > 0).length}
           />
         </section>
 
@@ -109,11 +94,15 @@ export default function MyCoursesPage() {
             </p>
           </Card>
         ) : (
-          <div className="grid gap-8 md:grid-cols-2 xl:grid-cols-4">
-            {assignedCourseUnits.map((courseUnit) => (
-              <CourseCard key={courseUnit.id} course={courseUnit} showProgress progress={progress[courseUnit.id]} progressLoading={progressLoading} />
-            ))}
-          </div>
+          <>
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-lg font-bold text-brand-navy">Assigned courses <span className="ml-1 text-sm font-normal text-slate-500">({filtered.length})</span></h2>
+              <label className="relative w-full sm:max-w-xs"><Search className="pointer-events-none absolute left-3 top-3.5 text-slate-400" size={18} /><input aria-label="Search assigned courses" value={search} onChange={event => setSearch(event.target.value)} placeholder="Search courses" className="w-full rounded-xl border border-slate-300 bg-white py-2.5 pl-10 pr-3 text-sm" /></label>
+            </div>
+            {filtered.length ? <div className="grid gap-5 md:grid-cols-2 2xl:grid-cols-3">
+              {filtered.map((courseUnit) => <CourseCard key={courseUnit.id} course={courseUnit} showProgress progress={progress[courseUnit.id]} progressLoading={progressLoading} />)}
+            </div> : <Card className="border border-slate-200 text-center"><p>No assigned courses match your search.</p><Button variant="ghost" onClick={() => setSearch("")}>Clear search</Button></Card>}
+          </>
         )}
       </Container>
     </main>
@@ -130,13 +119,13 @@ function SummaryCard({
   value: string | number;
 }) {
   return (
-    <Card>
+    <Card className="border border-slate-200">
       <div className="flex items-center justify-between gap-4">
         <div>
           <p className="text-sm font-semibold text-slate-500">{label}</p>
           <p className="mt-2 text-2xl font-bold text-slate-950">{value}</p>
         </div>
-        <Icon size={32} className="text-blue-700" />
+        <span className="shrink-0 rounded-xl bg-brand-soft p-3 text-brand-link"><Icon size={24} /></span>
       </div>
     </Card>
   );

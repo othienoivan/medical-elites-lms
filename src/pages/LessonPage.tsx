@@ -2,6 +2,9 @@ import { getPublishedModuleLessonsV2 } from "../firebase/publicModuleLessons";
 import { useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
+  CheckCircle2,
+  Lock,
+  ChevronRight,
   BookOpen,
   Clock,
   Download,
@@ -12,6 +15,7 @@ import {
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import LessonViewer from "../components/lesson/LessonViewer";
+import LearningProgress from "../components/student/LearningProgress";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Container from "../components/ui/Container";
@@ -38,12 +42,16 @@ export default function LessonPage() {
   const [lessons, setLessons] = useState<Lesson[]>([]);
   const [activeLessonIndex, setActiveLessonIndex] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [lessonLoadError, setLessonLoadError] = useState(false);
+  const [loadedFor, setLoadedFor] = useState("");
+  const requestKey = JSON.stringify([moduleId, scope?.uid, scope?.role, scope?.tenantId, scope?.institutionId, searchParams.get("lessonId")]);
   const [completingModule, setCompletingModule] = useState(false);
   const [completingLesson, setCompletingLesson] = useState(false);
   const [completedLessonIds, setCompletedLessonIds] = useState<string[]>([]);
   const [unlockedLessonIds, setUnlockedLessonIds] = useState<string[]>([]);
 
   useEffect(() => {
+    let active = true;
     async function loadLessons() {
       if (!moduleId || !scope) {
         setLoading(false);
@@ -52,6 +60,11 @@ export default function LessonPage() {
 
       try {
         setLoading(true);
+        setLessonLoadError(false);
+        setLessons([]);
+        setCompletedLessonIds([]);
+        setUnlockedLessonIds([]);
+        setActiveLessonIndex(0);
 
         const data = (await getPublishedModuleLessonsV2(moduleId)).lessons;
 
@@ -59,9 +72,11 @@ export default function LessonPage() {
           if (a.order !== b.order) return a.order - b.order;
           return a.title.localeCompare(b.title);
         });
+        if (!active) return;
         setLessons(orderedLessons);
         if (scope.role === "student") {
           const progress = await getLessonModuleProgress(moduleId);
+          if (!active) return;
           const completedIds = progress.completedLessonIds ?? [];
           const unlockedIds = progress.unlockedLessonIds ?? [];
           setCompletedLessonIds(completedIds);
@@ -71,17 +86,23 @@ export default function LessonPage() {
             ? orderedLessons.findIndex((lesson) => lesson.id === requestedLessonId && unlockedIds.includes(lesson.id))
             : -1;
           const nextIndex = orderedLessons.findIndex((lesson) => unlockedIds.includes(lesson.id) && !completedIds.includes(lesson.id));
-          setActiveLessonIndex(requestedIndex >= 0 ? requestedIndex : (nextIndex >= 0 ? nextIndex : Math.max(orderedLessons.length - 1, 0)));
+          const lastUnlockedIndex = orderedLessons.reduce((last, lesson, index) => unlockedIds.includes(lesson.id) ? index : last, -1);
+          setActiveLessonIndex(requestedIndex >= 0 ? requestedIndex : nextIndex >= 0 ? nextIndex : Math.max(0, lastUnlockedIndex));
         }
       } catch (error) {
         console.error("Failed to load lessons:", error);
+        if (active) {
+          setLessons([]);
+          setLessonLoadError(true);
+        }
       } finally {
-        setLoading(false);
+        if (active) { setLoadedFor(requestKey); setLoading(false); }
       }
     }
 
-    loadLessons();
-  }, [moduleId, scope, searchParams]);
+    void loadLessons();
+    return () => { active = false; };
+  }, [moduleId, scope, searchParams, requestKey]);
 
   useEffect(() => {
     let active = true;
@@ -102,7 +123,8 @@ export default function LessonPage() {
   }, [scope?.role, currentUser?.uid]);
 
   const activeLesson = lessons[activeLessonIndex];
-  const studyTimeError = useLessonStudyTime(!loading && scope?.role === "student" && activeLesson && unlockedLessonIds.includes(activeLesson.id) ? activeLesson.id : undefined, currentUser?.uid);
+  const isLoading = loading || Boolean(scope && moduleId && loadedFor !== requestKey);
+  const studyTimeError = useLessonStudyTime(!isLoading && scope?.role === "student" && activeLesson && unlockedLessonIds.includes(activeLesson.id) ? activeLesson.id : undefined, currentUser?.uid);
   const moduleQuiz = quizzes.find(quiz => quiz.moduleId === moduleId && quiz.status === "published" && !quiz.lessonId && quiz.assessmentType !== "lesson-quiz");
   const activeLessonCompleted = Boolean(activeLesson && completedLessonIds.includes(activeLesson.id));
   const activeLessonQuizRequired = Boolean(
@@ -198,9 +220,9 @@ export default function LessonPage() {
     }
   }
 
-  if (loading) {
+  if (isLoading) {
     return (
-      <main className="min-h-screen bg-slate-100">
+      <main className="min-h-screen bg-brand-canvas">
         <Container className="py-10">
           <Card>Loading lesson...</Card>
         </Container>
@@ -208,23 +230,23 @@ export default function LessonPage() {
     );
   }
 
-  if (!activeLesson) {
+  if (!activeLesson || lessonLoadError || (scope?.role === "student" && !unlockedLessonIds.includes(activeLesson.id))) {
     return (
-      <main className="min-h-screen bg-slate-100">
+      <main className="min-h-screen bg-brand-canvas">
         <Container className="py-10">
           <Card className="text-center">
             <BookOpen className="mx-auto text-slate-400" size={48} />
 
             <h1 className="mt-4 text-2xl font-bold text-slate-950">
-              No lessons found
+              {lessonLoadError ? "Unable to load lessons" : activeLesson ? "Lesson not yet available" : "No lessons found"}
             </h1>
 
             <p className="mt-2 text-slate-600">
-              This module does not have published lessons yet.
+              {lessonLoadError ? "Try reopening the module. No lesson content was loaded." : activeLesson ? "Complete the required previous learning activity before opening this lesson." : "This module does not have published lessons yet."}
             </p>
 
-            <Button className="mt-6" onClick={() => navigate("/dashboard")}>
-              Back to Dashboard
+            <Button className="mt-6" onClick={() => navigate("/student/course-units")}>
+              Back to course units
             </Button>
           </Card>
         </Container>
@@ -233,33 +255,33 @@ export default function LessonPage() {
   }
 
   return (
-    <main className="min-h-screen bg-slate-100">
-      <header className="border-b bg-white">
-        <Container className="flex flex-col gap-4 py-5 md:flex-row md:items-center md:justify-between">
+    <main className="min-h-screen bg-brand-canvas">
+      <header className="border-b border-white/10 bg-brand-secondary text-white">
+        <Container className="flex flex-col gap-4 py-7 md:flex-row md:items-center md:justify-between">
           <div>
             <button
               type="button"
-              onClick={() => navigate("/dashboard")}
-              className="mb-2 flex items-center gap-2 text-sm font-semibold text-blue-700 hover:underline"
+              onClick={() => navigate(activeLesson.courseUnitId || activeLesson.courseId ? `/courses/${encodeURIComponent(activeLesson.courseUnitId || activeLesson.courseId || "")}` : "/student/course-units")}
+              className="mb-3 flex items-center gap-2 text-sm font-semibold text-white/80 hover:text-white hover:underline"
             >
               <ArrowLeft size={16} />
-              Back to Dashboard
+              Back to course unit
             </button>
 
-            <p className="text-sm font-semibold text-blue-700">
+            <p className="text-sm font-semibold text-white/75">
               {activeLesson.moduleTitle}
             </p>
 
-            <h1 className="text-2xl font-bold text-slate-950">
+            <h1 className="text-2xl font-bold tracking-tight text-white md:text-3xl">
               Lesson {activeLesson.order}: {activeLesson.title}
             </h1>
 
-            <p className="mt-1 text-slate-600">
+            <p className="mt-2 text-slate-200">
               {activeLesson.description}
             </p>
           </div>
 
-          <div className="flex items-center gap-2 rounded-xl bg-blue-50 px-4 py-3 text-sm font-semibold text-blue-800">
+          <div className="flex items-center gap-2 shrink-0 rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-semibold text-white">
             <Clock size={16} />
             {activeLesson.estimatedMinutes} minutes
           </div>
@@ -267,9 +289,10 @@ export default function LessonPage() {
       </header>
 
       <Container className="py-8">
-        <div className="grid gap-6 lg:grid-cols-4">
-          <aside className="lg:col-span-1">
-            <Card>
+        <div className="grid min-w-0 gap-6 xl:grid-cols-[minmax(230px,280px)_minmax(0,1fr)]">
+          <aside className="min-w-0">
+            <Card className="border border-slate-200">
+              {scope?.role === "student" && <div className="mb-4 border-b border-slate-200 pb-4"><LearningProgress label="Module lesson progress" counts={{ totalLessons: lessons.length, completedLessons: lessons.filter(lesson => completedLessonIds.includes(lesson.id)).length }} /></div>}
               <h2 className="text-lg font-bold text-slate-950">
                 Module Lessons
               </h2>
@@ -285,16 +308,17 @@ export default function LessonPage() {
                         setActiveLessonIndex(index);
                       }
                     }}
-                    className={`w-full rounded-xl px-4 py-3 text-left text-sm font-semibold transition ${
+                    aria-current={index === activeLessonIndex ? "step" : undefined}
+                    className={`flex w-full min-w-0 items-start gap-2 rounded-xl px-3 py-3 text-left text-sm font-semibold transition ${
                       index === activeLessonIndex
-                        ? "bg-blue-700 text-white"
+                        ? "bg-brand-primary text-brand-on-primary"
                         : scope?.role === "student" && !unlockedLessonIds.includes(lesson.id)
                           ? "cursor-not-allowed bg-slate-100 text-slate-400"
                           : "bg-slate-50 text-slate-700 hover:bg-slate-100"
                     }`}
                   >
-                    Lesson {lesson.order}: {lesson.title}
-                    {scope?.role === "student" && !unlockedLessonIds.includes(lesson.id) ? " Â· Locked" : ""}
+                    {scope?.role === "student" && !unlockedLessonIds.includes(lesson.id) ? <Lock size={16} className="mt-0.5 shrink-0" /> : completedLessonIds.includes(lesson.id) ? <CheckCircle2 size={16} className="mt-0.5 shrink-0" /> : <ChevronRight size={16} className="mt-0.5 shrink-0" />}
+                    <span className="min-w-0 break-words">Lesson {lesson.order}: {lesson.title}{scope?.role === "student" && !unlockedLessonIds.includes(lesson.id) ? " · Locked" : completedLessonIds.includes(lesson.id) ? " · Completed" : ""}</span>
                   </button>
                 ))}
               </div>
@@ -313,13 +337,13 @@ export default function LessonPage() {
                         key={resource.id}
                         type="button"
                         onClick={() => void downloadResource(resource.url, resource.title)}
-                        className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-left text-sm font-semibold text-blue-700 hover:bg-white"
+                        className="flex w-full items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-left text-sm font-semibold text-brand-link hover:bg-white"
                       >
                         <Download size={18} />
                         <span>
                           <span className="block">{resource.title}</span>
                           <span className="block text-xs font-normal text-slate-500">
-                            {resource.type === "pdf" ? "PDF document" : "PowerPoint presentation"} â€¢ Download only
+                            {resource.type === "pdf" ? "PDF document" : "PowerPoint presentation"} · Download only
                           </span>
                         </span>
                       </button>
@@ -329,7 +353,7 @@ export default function LessonPage() {
                         href={resource.url}
                         target="_blank"
                         rel="noreferrer"
-                        className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-semibold text-blue-700 hover:bg-white"
+                        className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-semibold text-brand-link hover:bg-white"
                       >
                         {resource.type === "video" || resource.type === "youtube" ? (
                           <PlayCircle size={18} />
@@ -345,11 +369,11 @@ export default function LessonPage() {
             )}
           </aside>
 
-          <section className="lg:col-span-3">
-            <Card>
+          <section className="min-w-0">
+            <Card className="border border-slate-200">
               {scope?.role === "student" && <p className="mb-3 text-xs text-slate-500">{studyTimeError ? "Study time could not be saved. Your lesson remains available." : "Active study time is recorded for your tutor while you use this lesson."}</p>}
-              {scope?.role === "student" && unlockedLessonIds.includes(activeLesson.id) && <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-100 bg-indigo-50 p-3">
-                <div><p className="font-semibold text-indigo-900">Study this lesson with Medi</p><p className="text-xs text-indigo-700">Open the assistant with the lesson title and visible learning objectives.</p></div>
+              {scope?.role === "student" && unlockedLessonIds.includes(activeLesson.id) && <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-border bg-brand-soft p-3">
+                <div><p className="font-semibold text-brand-navy">Study this lesson with Medi</p><p className="text-xs text-brand-link">Open the assistant with the lesson title and visible learning objectives.</p></div>
                 <Button variant="outline" onClick={() => navigate("/ai-assistant", { state: { lessonContext: [`Lesson: ${activeLesson.title}`, ...lessonBlocks.filter(block => block.type === "objective").map(block => block.content || "")].join("\n").slice(0, 12000) } })}><Sparkles size={17} /> Ask Medi</Button>
               </div>}
               <LessonViewer blocks={lessonBlocks} lessonId={activeLesson.id} courseUnitId={activeLesson.courseUnitId || activeLesson.courseId} />
@@ -357,7 +381,7 @@ export default function LessonPage() {
               <div className="mt-8 flex flex-col gap-3 border-t border-slate-200 pt-6 md:flex-row md:justify-between">
                 <Button
                   variant="outline"
-                  disabled={activeLessonIndex === 0}
+                  disabled={activeLessonIndex === 0 || (scope?.role === "student" && !unlockedLessonIds.includes(lessons[activeLessonIndex - 1]?.id))}
                   onClick={goToPreviousLesson}
                 >
                   Previous Lesson

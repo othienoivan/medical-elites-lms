@@ -1,11 +1,11 @@
 import {
+  ArrowRight,
   Bell,
   BookOpen,
   CalendarCheck,
   CalendarDays,
   ClipboardCheck,
   ClipboardList,
-  LogOut,
   MessageCircle,
   PlayCircle,
   Sparkles,
@@ -26,9 +26,9 @@ import MyDay from "../components/dashboard/MyDay";
 import QuickActions from "../components/dashboard/QuickActions";
 import StatWidget from "../components/dashboard/StatWidget";
 import WidgetGrid from "../components/dashboard/WidgetGrid";
-import NotificationBell from "../components/NotificationBell";
 import Button from "../components/ui/Button";
-import { logoutUser } from "../firebase/auth";
+import LearningProgress from "../components/student/LearningProgress";
+import useCourseProgress from "../hooks/useCourseProgress";
 import useAuth from "../hooks/useAuth";
 import useCourseUnits from "../hooks/useCourseUnits";
 import useMessages from "../hooks/useMessages";
@@ -56,9 +56,10 @@ export default function DashboardPage() {
     courseUnitIds,
     programmeIds,
     loading: accessLoading,
+    error: accessError,
     canAccessQuiz,
   } = useStudentLearningAccess();
-  const { overallProgress, activity: academicActivity, loading: overviewLoading } = useStudentLearningOverview();
+  const { overallProgress, activity: academicActivity, loading: overviewLoading, error: overviewError } = useStudentLearningOverview();
 
   const assignedCourseUnits = useMemo(
     () =>
@@ -69,6 +70,10 @@ export default function DashboardPage() {
       ),
     [courseUnitIds, courseUnits, programmeIds]
   );
+
+  const visibleCourseUnits = assignedCourseUnits.slice(0, 4);
+  const coursesReady = !courseUnitsLoading && !accessLoading && !accessError;
+  const { progress, loading: progressLoading } = useCourseProgress(visibleCourseUnits.map(course => course.id), coursesReady);
 
   const completedAssessmentKeys = useMemo(() => {
     const keys = new Set<string>();
@@ -117,22 +122,7 @@ export default function DashboardPage() {
     return [...notificationItems, ...attemptItems].slice(0, 6);
   }, [academicActivity, attempts, notifications]);
 
-  const loading =
-    quizzesLoading ||
-    courseUnitsLoading ||
-    attemptsLoading ||
-    accessLoading ||
-    timetableLoading ||
-    messagesLoading ||
-    notificationsLoading ||
-    overviewLoading;
-
   const displayName = userProfile?.fullName?.split(" ")[0] || currentUser?.email?.split("@")[0] || "Student";
-
-  async function handleLogout() {
-    await logoutUser();
-    navigate("/login");
-  }
 
   return (
     <DashboardShell
@@ -140,36 +130,65 @@ export default function DashboardPage() {
       header={
         <DailyBrief
           name={displayName}
-          subtitle="Your learning, assessments, timetable and academic progress—organized for today."
+          academic
+          subtitle="Continue your course units, prepare for assessments and keep track of your learning."
         >
           <div className="flex flex-wrap items-center gap-3">
-            <Button className="bg-white text-blue-700 hover:bg-blue-50" onClick={() => navigate("/student/course-units")}>
+            <Button className="border-white bg-white text-brand-navy hover:border-white hover:bg-slate-100" onClick={() => navigate("/student/course-units")}>
               <PlayCircle size={18} /> Continue Learning
             </Button>
-            <Button className="border-white/40 bg-white/10 text-white hover:bg-white/20" onClick={() => navigate("/student/marketplace")}>
+            <Button className="border-white/40 bg-white/10 text-white hover:border-white/60 hover:bg-white/20" onClick={() => navigate("/student/marketplace")}>
               <Store size={18} /> Marketplace
             </Button>
-            <Button className="border-white/40 bg-white/10 text-white hover:bg-white/20" onClick={() => navigate("/ai-assistant")}>
+            <Button className="border-white/40 bg-white/10 text-white hover:border-white/60 hover:bg-white/20" onClick={() => navigate("/ai-assistant")}>
               <Sparkles size={18} /> Ask Medi
-            </Button>
-            <NotificationBell />
-            <Button className="border-white/40 bg-white/10 text-white hover:bg-white/20" onClick={handleLogout}>
-              <LogOut size={18} /> Logout
             </Button>
           </div>
         </DailyBrief>
       }
     >
       <WidgetGrid>
-        <StatWidget title="Course Units" value={loading ? "…" : assignedCourseUnits.length} helper="Assigned through active enrolment" icon={BookOpen} tone="blue" />
-        <StatWidget title="Learning Progress" value={loading ? "…" : `${overallProgress}%`} helper="Across active enrolments" icon={TrendingUp} tone="green" />
-        <StatWidget title="Upcoming Assessments" value={loading ? "…" : availableQuizzes.length} helper="Published and not yet submitted" icon={ClipboardCheck} tone="amber" />
-        <StatWidget title="Unread Updates" value={loading ? "…" : unreadCount} helper={`${conversations.length} active conversations`} icon={Bell} tone="purple" />
+        <StatWidget title="Course Units" value={accessError ? "—" : !coursesReady ? "…" : assignedCourseUnits.length} helper="Assigned through active enrolment" icon={BookOpen} tone="academic" />
+        <StatWidget title="Module Progress" value={overviewLoading ? "…" : overviewError ? "—" : `${overallProgress}%`} helper={overviewError ? "Progress unavailable" : "Across active enrolments"} icon={TrendingUp} tone="academic" />
+        <StatWidget title="Upcoming Assessments" value={accessError ? "—" : quizzesLoading || attemptsLoading || accessLoading ? "…" : availableQuizzes.length} helper="Published and not yet submitted" icon={ClipboardCheck} tone="amber" />
+        <StatWidget title="Unread Updates" value={notificationsLoading ? "…" : unreadCount} helper={messagesLoading ? "Loading conversations…" : `${conversations.length} active conversations`} icon={Bell} tone="academic" />
       </WidgetGrid>
+
+      <div className="mt-6 grid gap-6 xl:grid-cols-3">
+        <DashboardWidget title="Continue learning" description="Your active course units" className="xl:col-span-2" action={<Button variant="ghost" size="sm" onClick={() => navigate("/student/course-units")}>View all <ArrowRight size={15} /></Button>}>
+          {accessError ? <p role="alert" className="text-sm text-red-700">{accessError}</p> : !coursesReady ? (
+            <p className="text-sm text-slate-500">Loading your learning journey…</p>
+          ) : assignedCourseUnits.length === 0 ? (
+            <p className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-7 text-center text-slate-600">No course units have been assigned to your active enrolment yet.</p>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2">
+              {visibleCourseUnits.map((courseUnit) => (
+                <button
+                  key={courseUnit.id}
+                  type="button"
+                  onClick={() => navigate(`/courses/${encodeURIComponent(courseUnit.id)}`)}
+                  className="group flex min-w-0 flex-col rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:border-brand-border hover:bg-brand-soft focus-visible:ring-2 focus-visible:ring-brand-primary"
+                >
+                  <div className="flex w-full items-center justify-between gap-2"><span className="rounded-lg bg-brand-soft p-2.5 text-brand-link"><BookOpen size={21} /></span><ArrowRight size={18} className="text-brand-link" /></div>
+                  <p className="mt-3 text-xs font-bold text-brand-link">{courseUnit.code || "Course unit"}</p>
+                  <h3 className="mt-1 break-words font-bold text-brand-navy">{courseUnit.title}</h3>
+                  <p className="mt-1 text-xs text-slate-500">{courseUnit.programmeTitle}</p>
+                  <div className="mt-auto w-full pt-4"><LearningProgress counts={progress[courseUnit.id]} loading={progressLoading} label={courseUnit.title + " lesson progress"} compact /></div>
+                </button>
+              ))}
+            </div>
+          )}
+        </DashboardWidget>
+
+        <DashboardWidget title="Recent Activity" description="Latest academic updates">
+          <ActivityFeed items={recentActivity} />
+        </DashboardWidget>
+      </div>
 
       <div className="mt-6 grid gap-6 xl:grid-cols-3">
         <DashboardWidget title="Quick Actions" description="Your most-used academic tools" className="xl:col-span-2">
           <QuickActions
+            academic
             actions={[
               { label: "My Courses", description: "Continue assigned lessons", icon: BookOpen, onClick: () => navigate("/student/course-units") },
               { label: "Assessments", description: "Take quizzes and exams", icon: ClipboardCheck, onClick: () => navigate("/assessments") },
@@ -183,8 +202,9 @@ export default function DashboardPage() {
         </DashboardWidget>
 
         <MediInsight
+          academic
           message={
-            availableQuizzes.length > 0
+            accessError || quizzesLoading || attemptsLoading || accessLoading ? "Open Medi for study support, or review your assessment list when it is available." : availableQuizzes.length > 0
               ? `You have ${availableQuizzes.length} assessment${availableQuizzes.length === 1 ? "" : "s"} waiting. Review the related lesson before you begin.`
               : "You have no pending assessment right now. Use this opportunity to review a weak topic or generate practice questions."
           }
@@ -195,7 +215,7 @@ export default function DashboardPage() {
 
       <div className="mt-6 grid gap-6 xl:grid-cols-3">
         <DashboardWidget title="My Day" description="Today's scheduled learning" className="xl:col-span-2">
-          <MyDay items={todaySchedule} />
+          {timetableLoading || accessLoading ? <p role="status" className="text-sm text-slate-500">Loading your timetable…</p> : <MyDay items={todaySchedule} academic />}
         </DashboardWidget>
 
         <DashboardWidget title="Learning Snapshot" description="Your current priorities">
@@ -207,34 +227,6 @@ export default function DashboardPage() {
         </DashboardWidget>
       </div>
 
-      <div className="mt-6 grid gap-6 xl:grid-cols-3">
-        <DashboardWidget title="Continue Learning" description="Your active course units" className="xl:col-span-2">
-          {loading ? (
-            <p className="text-sm text-slate-500">Loading your learning journey…</p>
-          ) : assignedCourseUnits.length === 0 ? (
-            <p className="rounded-2xl border border-dashed border-slate-300 bg-slate-50 p-7 text-center text-slate-600">No course units have been assigned to your active enrolment yet.</p>
-          ) : (
-            <div className="grid gap-4 md:grid-cols-2">
-              {assignedCourseUnits.slice(0, 4).map((courseUnit) => (
-                <button
-                  key={courseUnit.id}
-                  type="button"
-                  onClick={() => navigate(`/courses/${encodeURIComponent(courseUnit.id)}`)}
-                  className="rounded-2xl border border-slate-200 bg-slate-50 p-5 text-left transition hover:border-blue-300 hover:bg-blue-50 hover:shadow-sm"
-                >
-                  <p className="text-xs font-bold uppercase tracking-wider text-blue-700">{courseUnit.code || "Course unit"}</p>
-                  <h3 className="mt-2 font-bold text-slate-950">{courseUnit.title}</h3>
-                  <p className="mt-2 text-sm text-slate-500">{courseUnit.programmeTitle}</p>
-                </button>
-              ))}
-            </div>
-          )}
-        </DashboardWidget>
-
-        <DashboardWidget title="Recent Activity" description="Latest academic updates">
-          <ActivityFeed items={recentActivity} />
-        </DashboardWidget>
-      </div>
     </DashboardShell>
   );
 }
@@ -255,9 +247,9 @@ function SnapshotRow({
       type="button"
       onClick={onClick}
       disabled={!onClick}
-      className="flex w-full items-center justify-between gap-3 rounded-2xl bg-slate-50 p-4 text-left transition enabled:hover:bg-blue-50 disabled:cursor-default"
+      className="flex w-full items-center justify-between gap-3 rounded-2xl bg-slate-50 p-4 text-left transition enabled:hover:bg-brand-soft disabled:cursor-default"
     >
-      <span className="flex items-center gap-3 font-semibold text-slate-800"><Icon size={19} className="text-blue-700" /> {label}</span>
+      <span className="flex items-center gap-3 font-semibold text-slate-800"><Icon size={19} className="text-brand-link" /> {label}</span>
       <span className="text-sm text-slate-500">{value}</span>
     </button>
   );
