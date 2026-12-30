@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
 import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import SiteIdentityEffects from "../components/layout/SiteIdentityEffects";
 
 
 
@@ -205,6 +206,7 @@ const LEARNER_ROLES: readonly UserRole[] = ["student", "tutor", "admin"];
 export default function AppRouter() {
   return (
     <BrowserRouter>
+      <SiteIdentityEffects />
       <GlobalWorkspaceNavigation />
       <StudentWorkspaceGate>
       <Suspense fallback={<PageSkeleton />}>

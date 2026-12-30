@@ -18,7 +18,7 @@ export default function Navbar() {
   const [open, setOpen] = useState(false);
 
   return (
-    <header className="sticky top-0 z-50 border-b border-slate-200/80 bg-white/95 shadow-sm backdrop-blur">
+    <header className="sticky top-0 z-50 border-b border-brand-border/50 bg-white/95 shadow-sm backdrop-blur">
       <Container className="flex min-h-20 items-center justify-between py-3">
         <Link to="/" aria-label="Medical Elites home" onClick={() => setOpen(false)}>
           <Logo />
@@ -30,7 +30,7 @@ export default function Navbar() {
               key={link.to}
               to={link.to}
               className={({ isActive }) =>
-                `transition hover:text-blue-700 ${isActive ? "text-blue-700" : ""}`
+                `transition hover:text-brand-link ${isActive ? "text-brand-link" : ""}`
               }
             >
               {link.label}
@@ -39,7 +39,7 @@ export default function Navbar() {
         </nav>
 
         <div className="flex items-center gap-2 sm:gap-3">
-          <Link to="/login" className="hidden font-semibold text-slate-700 transition hover:text-blue-700 sm:inline">
+          <Link to="/login" className="hidden font-semibold text-slate-700 transition hover:text-brand-link sm:inline">
             Sign in
           </Link>
           <Link to="/register" className="hidden sm:block">
@@ -47,7 +47,7 @@ export default function Navbar() {
           </Link>
           <button
             type="button"
-            className="rounded-xl border border-slate-300 p-2.5 text-slate-700 transition hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 lg:hidden"
+            className="rounded-xl border border-slate-300 p-2.5 text-slate-700 transition hover:border-brand-border hover:bg-brand-soft hover:text-brand-link lg:hidden"
             aria-label={open ? "Close navigation menu" : "Open navigation menu"}
             aria-expanded={open}
             onClick={() => setOpen((value) => !value)}
@@ -66,8 +66,8 @@ export default function Navbar() {
                 to={link.to}
                 onClick={() => setOpen(false)}
                 className={({ isActive }) =>
-                  `block rounded-xl px-4 py-3 font-semibold transition hover:bg-blue-50 hover:text-blue-700 ${
-                    isActive ? "bg-blue-50 text-blue-700" : "text-slate-700"
+                  `block rounded-xl px-4 py-3 font-semibold transition hover:bg-brand-soft hover:text-brand-link ${
+                    isActive ? "bg-brand-soft text-brand-link" : "text-slate-700"
                   }`
                 }
               >
@@ -78,7 +78,7 @@ export default function Navbar() {
               <Link to="/login" onClick={() => setOpen(false)} className="rounded-xl border border-slate-300 px-4 py-3 text-center font-bold text-slate-700">
                 Sign in
               </Link>
-              <Link to="/register" onClick={() => setOpen(false)} className="rounded-xl bg-blue-700 px-4 py-3 text-center font-bold text-white">
+              <Link to="/register" onClick={() => setOpen(false)} className="rounded-xl bg-brand-primary px-4 py-3 text-center font-bold text-brand-on-primary">
                 Register
               </Link>
             </div>

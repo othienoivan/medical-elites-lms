@@ -1,3 +1,4 @@
+import PortalBrand from "../ui/PortalBrand";
 import { useState, type ReactNode } from "react";
 import {
   Activity,
@@ -92,28 +93,27 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     await signOut(auth);
     navigate("/login", { replace: true });
   }
-  return <div className="flex h-full flex-col bg-slate-950 text-white">
-    <div className="border-b border-slate-800 p-6">
+  return <div className="flex h-full flex-col bg-brand-secondary text-white">
+    <div className="border-b border-white/15 p-5">
       <Link to="/admin" onClick={onNavigate}>
-        <h1 className="text-2xl font-bold text-violet-400">Medical Elites</h1>
-        <p className="mt-1 text-sm text-slate-400">Institution Control Centre</p>
+        <PortalBrand portal="Institution Control Centre" />
       </Link>
     </div>
     <nav className="flex-1 space-y-6 overflow-y-auto p-4">
       {groups.map((group) => <div key={group.title}>
-        <p className="mb-2 px-3 text-xs font-bold uppercase tracking-wider text-slate-500">{group.title}</p>
+        <p className="mb-2 px-3 text-xs font-bold uppercase tracking-wider text-slate-400">{group.title}</p>
         <div className="space-y-1">
           {group.items.map((item) => {
             const Icon = item.icon;
             return <NavLink key={item.path} to={item.path} end={item.end} onClick={onNavigate}
-              className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${isActive ? "bg-violet-700 text-white shadow-lg shadow-violet-950/30" : "text-slate-300 hover:bg-slate-800 hover:text-white"}`}>
+              className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${isActive ? "bg-brand-primary text-brand-on-primary shadow-sm" : "text-slate-200 hover:bg-white/10 hover:text-white"}`}>
               <Icon size={18} /><span>{item.label}</span>
             </NavLink>;
           })}
         </div>
       </div>)}
     </nav>
-    <div className="border-t border-slate-800 p-4">
+    <div className="border-t border-white/15 p-4">
       <button type="button" onClick={() => void logout()} className="flex min-h-11 w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold text-red-300 hover:bg-red-950/40 hover:text-red-200">
         <LogOut size={18} /> Logout
       </button>
@@ -143,7 +143,7 @@ export default function AdminLayout({ title, subtitle, children }: Props) {
                 <button type="button" aria-label="Open administrator navigation" onClick={() => setOpen(true)} className="mt-0.5 rounded-xl border border-slate-200 p-2.5 text-slate-700 hover:bg-slate-50 lg:hidden"><Menu size={22}/></button>
                 <div className="min-w-0">
                   <nav aria-label="Breadcrumb" className="mb-2 flex flex-wrap items-center gap-1 text-sm text-slate-500">
-                    <Link to="/admin" className="font-medium hover:text-violet-700">Dashboard</Link>
+                    <Link to="/admin" className="font-medium hover:text-brand-link">Dashboard</Link>
                     {segments.map((segment, index) => <span key={segment} className="flex items-center gap-1"><ChevronRight size={14}/><span className="capitalize text-slate-700">{labels[segment] ?? segment.replaceAll("-", " ")}</span>{index < segments.length - 1 ? null : null}</span>)}
                   </nav>
                   <h1 className="truncate text-2xl font-bold text-slate-950 sm:text-3xl">{title}</h1>

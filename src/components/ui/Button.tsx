@@ -25,16 +25,16 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 
 const variantClasses: Record<ButtonVariant, string> = {
   primary:
-    "border border-blue-700 bg-blue-700 text-white hover:border-blue-800 hover:bg-blue-800",
+    "border border-brand-primary bg-brand-primary text-brand-on-primary hover:border-brand-hover hover:bg-brand-hover",
 
   secondary:
-    "border border-slate-900 bg-slate-900 text-white hover:border-slate-800 hover:bg-slate-800",
+    "border border-brand-secondary bg-brand-secondary text-white hover:border-slate-800 hover:bg-slate-800",
 
   outline:
-    "border border-blue-700 bg-white text-blue-700 hover:bg-blue-50 hover:text-blue-800",
+    "border border-brand-primary bg-white text-brand-link hover:bg-brand-soft hover:text-brand-link",
 
   ghost:
-    "border border-transparent bg-transparent text-blue-700 hover:bg-blue-50 hover:text-blue-800",
+    "border border-transparent bg-transparent text-brand-link hover:bg-brand-soft hover:text-brand-link",
 
   success:
     "border border-green-600 bg-green-600 text-white hover:border-green-700 hover:bg-green-700",
@@ -76,7 +76,7 @@ export default function Button({
         "hover:-translate-y-0.5 hover:shadow-md active:translate-y-0 active:shadow-sm",
         "focus-visible:outline-none",
         "focus-visible:ring-2",
-        "focus-visible:ring-blue-500",
+        "focus-visible:ring-brand-primary",
         "focus-visible:ring-offset-2",
         "disabled:cursor-not-allowed",
         "disabled:opacity-50",

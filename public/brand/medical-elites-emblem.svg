@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-label="Medical Elites emblem">
+  <rect width="128" height="128" rx="26" fill="#0C2340"/>
+  <path d="M64 18 100 31v32c0 21-13 35-36 47C41 98 28 84 28 63V31Z" fill="none" stroke="#D4AF37" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M64 23 95 34v28c0 18-10 29-31 41C43 91 33 80 33 62V34Z" fill="#122D4C"/>
+  <path d="M59 33h10v11h11v10H69v11H59V54H48V44h11Z" fill="#36C9B6"/>
+  <path d="M39 66c10-2 18 1 25 7 7-6 15-9 25-7v20c-10-2-18 1-25 7-7-6-15-9-25-7Z" fill="#F8FAFC" stroke="#F8FAFC" stroke-width="2" stroke-linejoin="round"/>
+  <path d="M64 73v20" stroke="#0C2340" stroke-width="2.5" stroke-linecap="round"/>
+</svg>

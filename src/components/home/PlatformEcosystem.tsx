@@ -31,7 +31,7 @@ const capabilities = [
 
 export default function PlatformEcosystem() {
   return (
-    <Section className="bg-slate-950 text-white">
+    <Section className="bg-brand-navy text-white">
       <Container>
         <Heading
           subtitle="One connected ecosystem"
@@ -46,7 +46,7 @@ export default function PlatformEcosystem() {
         <div className="mt-12 grid gap-5 md:grid-cols-2 lg:grid-cols-3">
           {capabilities.map(({ icon: Icon, title, text }) => (
             <Card key={title} className="!border !border-slate-700 !bg-slate-900 !text-white shadow-none">
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-500/20 text-blue-200">
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-teal-500/20 text-teal-200">
                 <Icon size={24} />
               </span>
               <h3 className="mt-5 text-xl font-bold text-white">{title}</h3>

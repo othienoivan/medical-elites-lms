@@ -18,12 +18,12 @@ export default function PlatformBrandingPage() {
   const [defaultCourseImageUrl, setDefaultCourseImageUrl] = useState("");
   const [defaultCourseImagePath, setDefaultCourseImagePath] = useState("");
   const [siteName, setSiteName] = useState("Medical Elites");
-  const [tagline, setTagline] = useState("Medical Education & Learning Platform");
+  const [tagline, setTagline] = useState("Learn · Practice · Excel");
   const [seoTitle, setSeoTitle] = useState("Medical Elites | Medical Education & Learning Platform");
   const [seoDescription, setSeoDescription] = useState("Digital medical education, assessment, clinical training and AI in one platform.");
-  const [primaryColor, setPrimaryColor] = useState("#0891b2");
-  const [secondaryColor, setSecondaryColor] = useState("#0f172a");
-  const [accentColor, setAccentColor] = useState("#7c3aed");
+  const [primaryColor, setPrimaryColor] = useState("#0F766E");
+  const [secondaryColor, setSecondaryColor] = useState("#0C2340");
+  const [accentColor, setAccentColor] = useState("#D4AF37");
   const [message, setMessage] = useState("");
 
   async function loadBranding() {
@@ -57,12 +57,12 @@ export default function PlatformBrandingPage() {
       setDefaultCourseImageUrl(branding.defaultCourseImageUrl ?? "");
       setDefaultCourseImagePath(branding.defaultCourseImagePath ?? "");
       setSiteName(branding.siteName ?? "Medical Elites");
-      setTagline(branding.tagline ?? "Medical Education & Learning Platform");
+      setTagline(branding.tagline ?? "Learn · Practice · Excel");
       setSeoTitle(branding.seoTitle ?? "Medical Elites | Medical Education & Learning Platform");
       setSeoDescription(branding.seoDescription ?? "Digital medical education, assessment, clinical training and AI in one platform.");
-      setPrimaryColor(branding.primaryColor ?? "#0891b2");
-      setSecondaryColor(branding.secondaryColor ?? "#0f172a");
-      setAccentColor(branding.accentColor ?? "#7c3aed");
+      setPrimaryColor(branding.primaryColor ?? "#0F766E");
+      setSecondaryColor(branding.secondaryColor ?? "#0C2340");
+      setAccentColor(branding.accentColor ?? "#D4AF37");
       setMessage("Branding loaded.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Unable to load branding.");

@@ -1,3 +1,4 @@
+import PortalBrand from "../ui/PortalBrand";
 import { useState, type ReactNode } from "react";
 import {
   Activity, Bell, Building2, ChevronRight, Flag, Gauge,
@@ -46,14 +47,14 @@ const groups = [
 function Sidebar({ close }: { close?: () => void }) {
   const navigate = useNavigate();
   async function logout() { await signOut(auth); navigate("/login", { replace: true }); }
-  return <div className="flex h-full flex-col bg-slate-950 text-white">
-    <div className="border-b border-slate-800 p-6">
-      <Link to="/platform" onClick={close}><h1 className="text-xl font-black text-cyan-300">Medical Elites</h1><p className="mt-1 text-sm text-slate-400">Platform Console</p></Link>
+  return <div className="flex h-full flex-col bg-brand-navy text-white">
+    <div className="border-b border-white/15 p-5">
+      <Link to="/platform" onClick={close}><PortalBrand portal="Platform Console" showTenant={false} /></Link>
     </div>
     <nav className="flex-1 space-y-6 overflow-y-auto p-4">{groups.map((group) => <div key={group.title}>
-      <p className="mb-2 px-3 text-xs font-bold uppercase tracking-wider text-slate-500">{group.title}</p>
+      <p className="mb-2 px-3 text-xs font-bold uppercase tracking-wider text-slate-400">{group.title}</p>
       <div className="space-y-1">{group.items.map(([label, path, Icon]) => <NavLink key={path} to={path} end={path === "/platform"} onClick={close}
-        className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold transition ${isActive ? "bg-cyan-600 text-white" : "text-slate-300 hover:bg-slate-800 hover:text-white"}`}>
+        className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold transition ${isActive ? "bg-brand-primary text-brand-on-primary" : "text-slate-200 hover:bg-white/10 hover:text-white"}`}>
         <Icon size={18}/><span>{label}</span></NavLink>)}</div>
     </div>)}</nav>
     <div className="border-t border-slate-800 p-4"><button onClick={() => void logout()} className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold text-red-300 hover:bg-red-950/40"><LogOut size={18}/> Logout</button></div>
@@ -71,7 +72,7 @@ export default function PlatformLayout({ title, subtitle, children, actions }: {
       <main id="main-content" className="min-w-0 flex-1">
         <header className="border-b bg-white px-4 py-5 sm:px-6 lg:px-10 lg:py-8"><div className="mx-auto max-w-[1600px]">
           <div className="flex items-start justify-between gap-4"><div className="flex min-w-0 items-start gap-3"><button aria-label="Open navigation" className="mt-0.5 rounded-xl border p-2.5 lg:hidden" onClick={() => setOpen(true)}><Menu size={22}/></button><div>
-            <nav className="mb-2 flex flex-wrap items-center gap-1 text-sm text-slate-500"><Link to="/platform" className="font-semibold hover:text-cyan-700">Platform</Link>{segments.map((segment) => <span key={segment} className="flex items-center gap-1"><ChevronRight size={14}/><span className="capitalize">{segment.replaceAll("-", " ")}</span></span>)}</nav>
+            <nav className="mb-2 flex flex-wrap items-center gap-1 text-sm text-slate-500"><Link to="/platform" className="font-semibold hover:text-brand-link">Platform</Link>{segments.map((segment) => <span key={segment} className="flex items-center gap-1"><ChevronRight size={14}/><span className="capitalize">{segment.replaceAll("-", " ")}</span></span>)}</nav>
             <h1 className="text-2xl font-black text-slate-950 sm:text-3xl">{title}</h1>{subtitle && <p className="mt-2 max-w-4xl text-sm text-slate-600 sm:text-base">{subtitle}</p>}
           </div></div><div className="flex items-center gap-3">{actions}<HeaderActions/></div></div>
         </div></header>

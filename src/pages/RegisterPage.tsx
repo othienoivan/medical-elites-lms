@@ -150,18 +150,18 @@ export default function RegisterPage() {
 
   return (
     <PublicLayout>
-      <div className="bg-slate-100 px-6 py-12">
+      <div className="bg-brand-canvas px-4 py-10 sm:px-6 sm:py-14">
         <div className="mx-auto max-w-5xl">
           <div className="text-center">
             <div className="flex justify-center"><Logo /></div>
-            <h1 className="mt-6 text-4xl font-extrabold text-slate-950">Register with Medical Elites</h1>
+            <h1 className="mt-6 text-3xl font-extrabold tracking-tight text-brand-navy sm:text-4xl">Register with Medical Elites</h1>
             <p className="mt-3 text-slate-600">Choose the account type you need.</p>
           </div>
 
           <div className="mt-8 grid gap-4 md:grid-cols-3">
             {roles.map(({ role, title, description, icon: Icon }) => (
-              <button key={role} type="button" onClick={() => { setSelectedRole(role); setError(""); }} className={`rounded-2xl border p-5 text-left transition ${selectedRole === role ? "border-blue-700 bg-blue-50 ring-2 ring-blue-100" : "border-slate-200 bg-white hover:border-blue-300 hover:shadow-md"}`}>
-                <Icon className="text-blue-700" size={28} />
+              <button key={role} type="button" aria-pressed={selectedRole === role} onClick={() => { setSelectedRole(role); setError(""); }} className={`rounded-2xl border p-5 text-left transition ${selectedRole === role ? "border-brand-primary bg-brand-soft ring-2 ring-brand-border/50" : "border-slate-200 bg-white hover:border-brand-border hover:shadow-md"}`}>
+                <Icon className="text-brand-link" size={28} />
                 <p className="mt-4 text-lg font-bold text-slate-950">{title}</p>
                 <p className="mt-2 text-sm leading-6 text-slate-600">{description}</p>
               </button>
@@ -170,13 +170,13 @@ export default function RegisterPage() {
 
           {selectedRole === "admin" ? (
             <Card className="mx-auto mt-8 max-w-xl text-center">
-              <UserCog className="mx-auto text-blue-700" size={42} />
+              <UserCog className="mx-auto text-brand-link" size={42} />
               <h2 className="mt-4 text-2xl font-bold text-slate-950">Administrator access is invitation-only</h2>
               <p className="mt-3 leading-7 text-slate-600">This protects institutional data and prevents unauthorized privilege creation. Contact Medical Elites or an existing administrator to request access.</p>
               <div className="mt-6"><Link to="/contact?subject=admin-access"><Button>Request Administrator Access</Button></Link></div>
             </Card>
           ) : (
-            <Card className="mx-auto mt-8 w-full max-w-md">
+            <Card className="mx-auto mt-8 w-full max-w-md border-t-4 border-t-brand-gold shadow-lg shadow-slate-900/5">
               <h2 className="text-center text-2xl font-bold text-slate-950">{selectedRole === "student" ? "Student Registration" : "Tutor Registration"}</h2>
               {error && <div className="mt-5 rounded-lg bg-red-50 p-3 text-red-700">{error}</div>}
               <form onSubmit={handleRegister} className="mt-6 space-y-5">
@@ -186,7 +186,7 @@ export default function RegisterPage() {
                 <label className="block"><span className="mb-2 block font-medium">Confirm Password</span><Input type="password" value={confirmPassword} onChange={(e) => setConfirmPassword(e.target.value)} required /></label>
                 <Button type="submit" className="w-full" disabled={loading}>{loading ? "Submitting..." : selectedRole === "student" ? "Create Student Account" : "Create Tutor Account"}</Button>
               </form>
-              <p className="mt-6 text-center text-sm text-slate-600">Already have an account? <Link to={`/login?role=${selectedRole}${returnPath ? `&redirect=${encodeURIComponent(returnPath)}` : ""}`} className="font-semibold text-blue-700 hover:underline">Login</Link></p>
+              <p className="mt-6 text-center text-sm text-slate-600">Already have an account? <Link to={`/login?role=${selectedRole}${returnPath ? `&redirect=${encodeURIComponent(returnPath)}` : ""}`} className="font-semibold text-brand-link hover:underline">Login</Link></p>
             </Card>
           )}
         </div>
