@@ -24,6 +24,7 @@ import useStudentLearningAccess from "../hooks/useStudentLearningAccess";
 import useCourseUnitContentStats from "../hooks/useCourseUnitContentStats";
 import useModuleProgression from "../hooks/useModuleProgression";
 import { markModuleStarted } from "../firebase/enrollments";
+import { getCourseProgress, type CourseProgress } from "../firebase/learningAnalytics";
 import { getCourseUnitByIdentifier } from "../firebase/courseUnits";
 import { getPublishedCourseModulesV2 } from "../firebase/publicCourseModules";
 import type { Module } from "../models/Module";
@@ -33,7 +34,7 @@ import { MarketplaceService, type MarketplaceProduct } from "../domains/marketpl
 export default function CourseUnitDetailsPage() {
   const { slug } = useParams();
   const navigate = useNavigate();
-  const { currentUser } = useAuth();
+  const { currentUser, role } = useAuth();
   const {
     canAccessCourseUnit,
     loading: accessLoading,
@@ -167,6 +168,18 @@ export default function CourseUnitDetailsPage() {
     ? [...courseAliases].some((id) => canAccessCourseUnit(id, courseUnit.programmeId))
     : false;
 
+  const [progress, setProgress] = useState<CourseProgress | null>(null);
+  const [progressLoading, setProgressLoading] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setProgress(null);
+    if (role !== "student" || !currentUser?.uid || !canonicalCourseUnitId || !hasCourseAccess) return;
+    setProgressLoading(true);
+    void getCourseProgress([canonicalCourseUnitId]).then(result => { if (active) setProgress(result[0] ?? null); })
+      .catch(() => { if (active) setProgress(null); }).finally(() => { if (active) setProgressLoading(false); });
+    return () => { active = false; };
+  }, [role, currentUser?.uid, canonicalCourseUnitId, hasCourseAccess]);
+
   const [courseProduct, setCourseProduct] = useState<MarketplaceProduct | null>(null);
   useEffect(() => {
     let active = true;
@@ -271,6 +284,13 @@ export default function CourseUnitDetailsPage() {
               {courseUnit.description}
             </p>
 
+            {role === "student" && hasCourseAccess && <div className="mt-6 rounded-xl bg-white/10 p-4">
+              {progressLoading ? <p>Loading course progress…</p> : !progress || progress.unavailable ? <p>Course progress unavailable</p> : !progress.totalLessons ? <p>No published lessons yet</p> : <>
+                <div className="flex justify-between gap-3 font-semibold"><span>Course progress</span><span>{Math.round(100 * (progress.completedLessons ?? 0) / progress.totalLessons)}%</span></div>
+                <progress className="mt-2 h-3 w-full accent-green-400" aria-label="Course completion" max={progress.totalLessons} value={progress.completedLessons ?? 0} />
+                <p className="mt-1 text-sm text-blue-100">{progress.completedLessons ?? 0} of {progress.totalLessons} lessons completed</p>
+              </>}
+            </div>}
             <div className="mt-8 flex flex-wrap gap-4">
               <Button
                 onClick={handlePrimaryAction}

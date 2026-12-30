@@ -1,6 +1,7 @@
 import { Award, BookOpen, Clock, GraduationCap, Star, Users } from "lucide-react";
 import { Link } from "react-router-dom";
 
+import type { CourseProgress } from "../../firebase/learningAnalytics";
 import type { CourseUnit } from "../../models/CourseUnit";
 import Badge from "./Badge";
 import Button from "./Button";
@@ -25,11 +26,11 @@ export type CourseCardData = {
   certificate: boolean;
 };
 
-type CourseCardProps = { course: CourseUnit };
+type CourseCardProps = { course: CourseUnit; progress?: CourseProgress; progressLoading?: boolean; showProgress?: boolean };
 
 const fallbackImage = "/images/course-placeholder.svg";
 
-export default function CourseCard({ course }: CourseCardProps) {
+export default function CourseCard({ course, progress, progressLoading, showProgress }: CourseCardProps) {
   const tutorName = course.tutor?.trim() && course.tutor.toLowerCase() !== "unassigned"
     ? course.tutor
     : "Medical Elites Tutor";
@@ -68,6 +69,13 @@ export default function CourseCard({ course }: CourseCardProps) {
           {course.certificate && <p className="flex items-center gap-2 text-green-700"><Award size={16} /> Certificate included</p>}
         </div>
 
+        {showProgress && <div className="mt-5 rounded-xl bg-slate-50 p-3">
+          {progressLoading ? <p className="text-sm text-slate-500">Loading progress…</p> : !progress || progress.unavailable ? <p className="text-sm text-slate-500">Progress unavailable</p> : !progress.totalLessons ? <p className="text-sm text-slate-500">No published lessons yet</p> : <>
+            <div className="mb-2 flex items-center justify-between text-sm font-semibold"><span>Course progress</span><span>{Math.round(100 * (progress.completedLessons ?? 0) / progress.totalLessons)}%</span></div>
+            <progress className="h-2.5 w-full overflow-hidden rounded-full accent-blue-700" aria-label={course.title + " completion"} value={progress.completedLessons ?? 0} max={progress.totalLessons} />
+            <p className="mt-1 text-xs text-slate-600">{progress.completedLessons ?? 0} of {progress.totalLessons} lessons completed</p>
+          </>}
+        </div>}
         <Link to={`/courses/${encodeURIComponent(course.id)}`}><Button className="mt-6 w-full">View Course Unit</Button></Link>
       </div>
     </Card>

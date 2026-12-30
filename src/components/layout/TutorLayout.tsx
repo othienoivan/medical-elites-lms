@@ -92,6 +92,7 @@ const navigationGroups: NavigationGroup[] = [
       { name: "Examination Submissions", icon: FileEdit, path: "/tutor/exam-submissions" },
       { name: "Gradebook", icon: BarChart3, path: "/tutor/gradebook" },
       { name: "Class Analytics", icon: BarChart3, path: "/tutor/class-analytics" },
+      { name: "Learning Progress", icon: BarChart3, path: "/tutor/learning-analytics" },
     ],
   },
   {
@@ -153,6 +154,7 @@ const breadcrumbLabels: Record<string, string> = {
   gradebook: "Gradebook",
   "automatic-gradebook": "Automatic Gradebook",
   "class-analytics": "Class Analytics",
+  "learning-analytics": "Learning Progress",
   students: "Students",
   enrollments: "Enrolments",
   "clinical-logbook": "Clinical Logbook",
