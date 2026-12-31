@@ -1,3 +1,4 @@
+import { ownershipHandler } from "./examOwnership";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getStorage } from "firebase-admin/storage";
@@ -1912,6 +1913,7 @@ export const {
   startFormalExamination, saveFormalExaminationAnswers, submitFormalExamination,
   finalizeExpiredFormalExaminations, reviewFormalExamination,
 } = createFormalExaminationHandlers(db, learnerCourseIds, consumeRateLimit);
+export const reviewExaminationOwnership = ownershipHandler(db, consumeRateLimit);
 
 async function userHasCourseAccess(uid: string, courseUnitId: string): Promise<boolean> {
   if (!courseUnitId) return false;

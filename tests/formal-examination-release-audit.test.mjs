@@ -93,3 +93,26 @@ test('read-only cross checks separate staff and course evidence and do not infer
   assert.equal(report.issues['file-scope-evidence-needs-review'],2);
   assert(!JSON.stringify(report).includes('course-sensitive'));
 });
+
+test('conservative plan counts overlapping holds once and preserves deleted-parent submissions',async()=>{
+  const safe={status:'published',institutionId:'school',courseUnitId:'unit',ownerUserId:'tutor'};
+  const data={
+    examinations:[{id:'clean',row:safe},{id:'legacy',row:{...safe,institutionId:null,ownerUserId:null}},
+      {id:'unscoped',row:{...safe,institutionId:null}},{id:'shared',row:{...safe,uploadedExamFilePath:path}},
+      {id:'draft',row:{...safe,status:'draft',uploadedExamFilePath:path}}],
+    contentShareLinks:[{row:{contentType:'examination',resourceId:'legacy',disabled:true}}],
+    examinationSubmissions:[{id:'history',row:{examinationId:'deleted',studentId:'learner',score:45,totalMarks:50}}]
+  };
+  const before=structuredClone(data);
+  const result=await inventory({project,bucket,rows:async function*(c){yield* data[c]},lookupMetadata:async()=>meta,activeCounts:async()=>({formalExaminationSessions:1})});
+  assert.deepEqual(result.conservativePlan,{heldForReview:4,heldPublished:3,remainingUnchanged:1,submissionsPreserved:1,ownershipChanges:0,fileChanges:0,activeSessions:true});
+  assert.deepEqual(data,before);
+});
+
+test('fileless unscoped exam blocks automatic migration even when the owner is known',async()=>{
+  const result=await inventory({project,bucket,rows:async function*(c){
+    if(c==='examinations') yield {id:'legacy',row:{ownerUserId:'tutor',courseUnitId:'unit',status:'published'}};
+  },activeCounts:async()=>({formalExaminationSessions:0,assessmentSessions:0})});
+  assert.equal(result.issues['institution-scope-unconfirmed'],1);
+  assert.equal(result.conservativePlan.heldPublished,1);
+});

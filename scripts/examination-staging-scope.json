@@ -9,6 +9,7 @@
     "submitFormalExamination",
     "finalizeExpiredFormalExaminations",
     "reviewFormalExamination",
+    "reviewExaminationOwnership",
     "getStudentQuizCatalogue",
     "getStudentAssessmentPackage",
     "getStudentAssessmentAttemptReview",

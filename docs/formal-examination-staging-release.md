@@ -72,7 +72,7 @@ node scripts/prepare-examination-staging.mjs --project medical-elites-lms-stagin
 ```
 The preparation command generates an isolated Functions source directory and
 Firebase configuration. It installs from the committed Functions lockfile,
-compiles source, and validates the SDK-generated manifest: exactly 24
+compiles source, and validates the SDK-generated manifest: exactly 25
 allowlisted callable/scheduled functions, two one-minute schedules, no
 extensions, no global parameters and no endpoint secret bindings. It refuses
 production/mixed project identifiers and unexpected bucket names, and does not

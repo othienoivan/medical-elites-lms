@@ -82,3 +82,42 @@ repoint only affected fields against the last verified update time. Do not
 restore a revoked token or replay a full old document over newer marks. Retest
 authorization, old-link denial, unrelated resources and historical scores.
 Compare a fresh inventory to approved exceptions, then reopen only after sign-off.
+
+## Conservative release assessment
+
+The read-only inventory reports distinct exams in `conservativePlan.heldForReview`
+and its published subset in `heldPublished`. These counts include overlapping
+file, ownership, public-history and linked submission issues. Missing course
+or institution references also require review, including independent tutors
+whose personal status needs confirmation. Never infer a tenant from a missing
+field. Detached submissions stay intact and do not count as additional exams.
+The inventory never edits records or files. A zero count does not authorize
+deployment. Check the full issue list, session counts and manual gates above.
+
+For release preparation use a clean checkout with production configuration.
+Run `npm --prefix functions run build`, `npm test` and `npm run build`.
+Verify the compiled production entry exposes each endpoint listed under
+`functions` in `scripts/examination-staging-scope.json`. Use only the names
+from that list for targeting. Never ship the staging wrapper or its project
+configuration. Review the production rules and index diff, confirm index
+readiness and coordinate the selected functions, rules and Hosting cutover.
+Keep the existing release live if any published exam would become accessible
+across institutions or lose access without an approved disposition.
+
+## Tutor declarations
+
+In the Examination Bank, open **Review ownership** on a published paper
+without an institution or tenant. Verify the title, course and institution.
+Confirm only if the paper was created for that institution. Report incorrect
+details or request manual review when the records disagree. Papers without
+a canonical tutor UID require an administrator to investigate separately.
+
+The callable records a pending declaration in `examinationOwnershipReviews`.
+The document ID binds the tutor, exam and revision of the exam, profile,
+course and tenant. Reopening an unchanged review returns the prior decision.
+After a change, obtain a fresh preview. A database operator must compare
+the current preview revision with the pending record before using it as
+evidence. Keep older declarations for history. The app does not automatically
+apply a declaration or clear the migration hold. Cross-check historical
+assignments, attachment metadata and public sharing before any decision.
+No client may write or directly read the review collection.

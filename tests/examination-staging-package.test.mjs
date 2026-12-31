@@ -65,7 +65,7 @@ test('staging entry point refuses production or mixed project identifiers before
 });
 
 test('manifest validates exact endpoint set, scheduler set, region, and absence of all secret parameters', () => {
-  assert.deepEqual(verifyManifest(manifestFixture()), { endpoints: 24, schedules: 2, parameters: 0, secretBindings: 0 });
+  assert.deepEqual(verifyManifest(manifestFixture()), { endpoints: 25, schedules: 2, parameters: 0, secretBindings: 0 });
   for (const makeInvalid of [
     m => { m.endpoints.aiMarkTutorSharedContentAttempt = { callableTrigger: {} }; },
     m => { delete m.endpoints.startFormalExamination; },

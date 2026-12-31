@@ -86,18 +86,25 @@ export async function inventory({project, bucket, rows, lookupMetadata, activeCo
     return records.get(key);
   }
   function count(group, label) { group[label] = (group[label] || 0) + 1; }
+  // Count distinct exclusions independently of the capped diagnostic samples.
+  const held = new Set();
+  let currentExam;
   function issue(code, key) {
+    if (currentExam) held.add(currentExam);
     result.issues[code] = (result.issues[code] || 0) + 1;
     if (result.samples.length < 100) result.samples.push({ code, fingerprint: hash(key) });
   }
   const exams = new Map(), metadata = new Map(), referencing = new Map(), publicExams = new Set(), attempts = new Set();
   for await (const { id, row } of rows('examinations')) {
+    currentExam = id;
     result.examinations++; if (row.status === 'published') result.published++;
     const owner = canonicalOwner(row), total = Number(row.totalMarks || row.targetMarks || 100);
     const school = clean(row.institutionId), tenant = clean(row.tenantId);
     const conflict = Boolean(school && tenant && school !== tenant);
+    if (!school && !tenant) issue('institution-scope-unconfirmed', id);
+    if (!clean(row.courseUnitId) && !clean(row.courseId)) issue('course-reference-missing', id);
     if (conflict) issue('examination-tenant-conflict', id);
-    exams.set(id, { owner, total, tenant: school || tenant, conflict, files: 0 });
+    exams.set(id, { published: row.status === "published", owner, total, tenant: school || tenant, conflict, files: 0 });
     const fileTenants = new Set();
     const ownerEvidence = owner
       ? (clean(row.ownerUserId) ? 'owner-uid' : 'creator-uid-only')
@@ -138,17 +145,23 @@ export async function inventory({project, bucket, rows, lookupMetadata, activeCo
           (course?.ownerUserId && course.ownerUserId !== owner)) issue('file-scope-evidence-needs-review', id);
     }
   }
+  currentExam = undefined;
   result.uniqueReferencedObjects = metadata.size;
-  for (const [path, refs] of referencing) if (refs.size > 1) issue('object-shared-by-examinations', path);
+  for (const [path, refs] of referencing) if (refs.size > 1) {
+    for (const id of refs) held.add(id);
+    issue('object-shared-by-examinations', path);
+  }
   for await (const { row } of rows('contentShareLinks')) if (row.contentType === 'examination' && clean(row.resourceId)) publicExams.add(row.resourceId);
   result.publicCampaignExams = publicExams.size;
   for (const id of publicExams) if (exams.has(id)) {
+    held.add(id);
     issue('public-campaign-history', id);
     review.publicFileReferences += exams.get(id).files;
   }
   for await (const { id, row } of rows('examinationSubmissions')) {
     result.submissions++;
     const exam = exams.get(row.examinationId), student = clean(row.studentId);
+    currentExam = exam ? row.examinationId : undefined;
     if (!exam) {
       issue('submission-examination-missing', id);
       const reference = clean(row.examinationId);
@@ -166,6 +179,15 @@ export async function inventory({project, bucket, rows, lookupMetadata, activeCo
   }
   review.orphanExamGroups = missing.size;
   result.activeSessions = await activeCounts();
+  result.conservativePlan = {
+    heldForReview: held.size,
+    heldPublished: [...held].filter(id => exams.get(id).published).length,
+    remainingUnchanged: exams.size - held.size,
+    submissionsPreserved: result.submissions,
+    ownershipChanges: 0,
+    fileChanges: 0,
+    activeSessions: Object.values(result.activeSessions).some(Boolean),
+  };
   result.complete = true;
   result.limitations = ['Only examination-referenced objects; unreferenced copies, external links, non-examination references and IAM/public bucket access require manual inventory.', 'Legacy browser-only examinations may be active without server sessions; obtain tutor confirmation.', 'Fingerprints are advisory; no tokens, URLs, names, question text or raw IDs are printed. No writes performed.'];
   return result;
