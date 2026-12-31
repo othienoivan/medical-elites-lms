@@ -22,6 +22,7 @@ import {
   MonitorCog,
   Command,
   Settings,
+  Search,
   ShieldCheck,
   Users,
   X,
@@ -89,6 +90,9 @@ const labels: Record<string, string> = {
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const navigate = useNavigate();
+  const [search, setSearch] = useState("");
+  const term = search.trim().toLowerCase();
+  const filteredGroups = groups.map(group => ({ ...group, items: group.items.filter(item => group.title.toLowerCase().includes(term) || item.label.toLowerCase().includes(term)) })).filter(group => group.items.length);
   async function logout() {
     await signOut(auth);
     navigate("/login", { replace: true });
@@ -99,8 +103,10 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
         <PortalBrand portal="Institution Control Centre" />
       </Link>
     </div>
-    <nav className="flex-1 space-y-6 overflow-y-auto p-4">
-      {groups.map((group) => <div key={group.title}>
+    <div className="px-4 pt-4"><label className="relative block"><Search size={17} className="pointer-events-none absolute left-3 top-3.5 text-slate-300" /><input aria-label="Search administrator navigation" value={search} onChange={event => setSearch(event.target.value)} placeholder="Find a tool" className="w-full rounded-xl border border-white/20 bg-white/10 py-3 pl-10 pr-3 text-sm text-white placeholder:text-slate-300 focus-visible:outline focus-visible:outline-brand-gold" /></label></div>
+    <nav aria-label="Administrator navigation" className="flex-1 space-y-6 overflow-y-auto p-4">
+      {filteredGroups.length === 0 && <p className="px-3 text-sm text-slate-300">No matching tools.</p>}
+      {filteredGroups.map((group) => <div key={group.title}>
         <p className="mb-2 px-3 text-xs font-bold uppercase tracking-wider text-slate-400">{group.title}</p>
         <div className="space-y-1">
           {group.items.map((item) => {
@@ -125,7 +131,7 @@ export default function AdminLayout({ title, subtitle, children }: Props) {
   const location = useLocation();
   const [open, setOpen] = useState(false);
   const segments = location.pathname.split("/").filter(Boolean).slice(1);
-  return <div className="min-h-screen bg-slate-100">
+  return <div className="min-h-screen bg-slate-50">
     <div className="flex min-h-screen">
       <aside className="sticky top-0 hidden h-screen w-72 shrink-0 lg:block"><Sidebar /></aside>
       {open && <div className="fixed inset-0 z-50 lg:hidden">
@@ -136,17 +142,17 @@ export default function AdminLayout({ title, subtitle, children }: Props) {
         </aside>
       </div>}
       <main className="min-w-0 flex-1">
-        <header className="border-b bg-white px-4 py-5 sm:px-6 lg:px-10 lg:py-8">
+        <header className="sticky top-0 z-30 border-b border-slate-200 bg-white px-4 py-3 sm:px-6 lg:px-10 lg:py-6">
           <div className="mx-auto max-w-[1600px]">
-            <div className="flex items-start justify-between gap-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex min-w-0 items-start gap-3">
-                <button type="button" aria-label="Open administrator navigation" onClick={() => setOpen(true)} className="mt-0.5 rounded-xl border border-slate-200 p-2.5 text-slate-700 hover:bg-slate-50 lg:hidden"><Menu size={22}/></button>
+                <button type="button" aria-label="Open administrator navigation" aria-expanded={open} onClick={() => setOpen(true)} className="mt-0.5 rounded-xl border border-slate-200 p-2.5 text-slate-700 hover:bg-slate-50 lg:hidden"><Menu size={22}/></button>
                 <div className="min-w-0">
                   <nav aria-label="Breadcrumb" className="mb-2 flex flex-wrap items-center gap-1 text-sm text-slate-500">
                     <Link to="/admin" className="font-medium hover:text-brand-link">Dashboard</Link>
                     {segments.map((segment, index) => <span key={segment} className="flex items-center gap-1"><ChevronRight size={14}/><span className="capitalize text-slate-700">{labels[segment] ?? segment.replaceAll("-", " ")}</span>{index < segments.length - 1 ? null : null}</span>)}
                   </nav>
-                  <h1 className="truncate text-2xl font-bold text-slate-950 sm:text-3xl">{title}</h1>
+                  <h1 className="break-words text-xl font-bold tracking-tight text-brand-navy sm:text-3xl">{title}</h1>
                   {subtitle && <p className="mt-2 max-w-3xl text-sm text-slate-600 sm:text-base">{subtitle}</p>}
                 </div>
               </div>
@@ -154,7 +160,15 @@ export default function AdminLayout({ title, subtitle, children }: Props) {
             </div>
           </div>
         </header>
-        <section className="mx-auto max-w-[1600px] p-4 sm:p-6 lg:p-10">{children}</section>
+        <section className="mx-auto max-w-[1600px] p-4 pb-28 sm:p-6 sm:pb-28 lg:p-10">{children}</section>
+        <nav aria-label="Administrator mobile shortcuts" className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_20px_rgba(15,23,42,0.06)] lg:hidden">
+          {[
+            { label: "Home", path: "/admin", icon: Home, end: true },
+            { label: "People", path: "/tutor/students", icon: Users },
+            { label: "Academic", path: "/admin/programmes", icon: GraduationCap },
+            { label: "Finance", path: "/admin/finance", icon: CircleDollarSign },
+          ].map(({ label, path, icon: Icon, end }) => <NavLink key={path} to={path} end={end} className={({ isActive }) => `flex min-h-16 flex-col items-center justify-center gap-1 px-1 text-[11px] font-semibold ${isActive ? "bg-brand-soft text-brand-link" : "text-slate-600 hover:bg-slate-50"}`}><Icon size={20}/>{label}</NavLink>)}
+        </nav>
       </main>
     </div>
 </div>;

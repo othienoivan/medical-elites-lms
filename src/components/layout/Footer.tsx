@@ -57,7 +57,7 @@ export default function Footer() {
 
         <div className="flex flex-col gap-2 border-t border-white/15 py-6 text-sm text-slate-400 sm:flex-row sm:items-center sm:justify-between">
           <p>© {year} Medical Elites. All rights reserved.</p>
-          <p>Medical Elites Platform • Uganda</p>
+          <p>Medical Elites Platform</p>
         </div>
       </Container>
     </footer>
