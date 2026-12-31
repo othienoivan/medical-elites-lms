@@ -19,9 +19,12 @@ test('student assessment catalogue keeps retakes visible until limit is exhauste
   assert.match(assessments, /Remaining:/);
 });
 
-test('assessment entry disables starting when all attempts are used', () => {
+test('assessment entry disables starting when all attempts are used except enabled mastery retakes', () => {
   assert.match(entry, /You have used all the attempts allowed for this quiz/);
-  assert.match(entry, /disabled=\{completedAttempts\.length >= attemptsAllowed\}/);
+  assert.match(entry, /disabled=\{completedAttempts\.length >= attemptsAllowed && !canMasteryRetake\}/);
+  assert.match(entry, /canMasteryRetake = masteryRetakesEnabled && !hasPassed/);
+  assert.match(backend, /if \(!masteryRetakesEnabled && attemptsUsed >= maximumAttempts\)/);
+  assert.match(backend, /if \(masteryRetakesEnabled && alreadyPassed\)/);
   assert.match(entry, /Retake Assessment/);
 });
 

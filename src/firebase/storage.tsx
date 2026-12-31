@@ -14,6 +14,8 @@ import {
   storage,
 } from "../config/firebase";
 
+import { buildUploadMetadata } from "../utils/uploadMetadata";
+
 export type UploadFolder =
   | "images"
   | "pdfs"
@@ -314,24 +316,14 @@ export async function uploadFileToStorage({
       file,
       {
         contentType,
-        customMetadata: {
+        customMetadata: buildUploadMetadata({
           uploaderUid,
           uploadFolder: folder,
           originalFileName: file.name,
-
-          /*
-           * The Storage finalize trigger uses this ID to
-           * convert reservedBytes into usedBytes.
-           */
-          storageReservationId:
-            reservation.reservationId,
-
-          ...(tenantId
-            ? { tenantId }
-            : {}),
-
-          ...(customMetadata ?? {}),
-        },
+          storageReservationId: reservation.reservationId,
+          tenantId,
+          customMetadata,
+        }),
       },
     );
   } catch (error) {

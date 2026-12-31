@@ -25,6 +25,31 @@ service cloud.firestore {
       return hasRole('admin');
     }
 
+    function seminarExists(seminarId) {
+      return seminarId is string
+        && exists(/databases/$(database)/documents/seminars/$(seminarId));
+    }
+
+    function ownsSeminar(seminarId) {
+      return isTutorOrAdmin() && seminarExists(seminarId)
+        && get(/databases/$(database)/documents/seminars/$(seminarId)).data.ownerUid == request.auth.uid;
+    }
+
+    function canManageSeminar(seminarId) {
+      return isTutorOrAdmin() && seminarExists(seminarId) && (
+        get(/databases/$(database)/documents/seminars/$(seminarId)).data.ownerUid == request.auth.uid
+        || (get(/databases/$(database)/documents/seminars/$(seminarId)).data.committeeUids is list
+          && request.auth.uid in get(/databases/$(database)/documents/seminars/$(seminarId)).data.committeeUids)
+      );
+    }
+
+    function hasSeminarRole(seminarId, role) {
+      return signedIn()
+        && exists(/databases/$(database)/documents/seminarCommittee/$(seminarId + '_' + request.auth.uid))
+        && get(/databases/$(database)/documents/seminarCommittee/$(seminarId + '_' + request.auth.uid)).data.active == true
+        && get(/databases/$(database)/documents/seminarCommittee/$(seminarId + '_' + request.auth.uid)).data.role == role;
+    }
+
     function isPlatformAdmin() {
       return isAdmin()
         && userDocument().data.keys().hasAny(['platformRole'])
@@ -32,6 +57,16 @@ service cloud.firestore {
           'super_admin',
           'platform_support',
           'platform_finance'
+        ];
+    }
+
+    function isMarketplaceReviewer() {
+      return isAdmin()
+        && userDocument().data.keys().hasAny(['platformRole'])
+        && userDocument().data.platformRole in [
+          'super_admin',
+          'platform_admin',
+          'platform_support'
         ];
     }
 
@@ -280,6 +315,8 @@ service cloud.firestore {
       allow read: if signedIn() && (
         request.auth.uid == userId
         || isAdmin()
+        || (hasRole('tutor') && resource.data.role == 'tutor'
+          && resource.data.institutionId == currentInstitutionId())
         || (hasRole('tutor') && resource.data.role == 'student' && (
           resource.data.institutionId == currentInstitutionId()
           || request.auth.uid in resource.data.linkedTutorIds
@@ -684,11 +721,9 @@ service cloud.firestore {
           ).data.registrationLinkCode == linkCode;
       }
 
-      allow read: if resource.data.status == 'active' || (
-        signedIn() && (
+      allow read: if signedIn() && (
           (resource.data.keys().hasAny(['createdByUid']) && resource.data.createdByUid == request.auth.uid)
           || isAdmin()
-        )
       );
       allow create: if isTutorOrAdmin()
         && request.resource.data.createdByUid == request.auth.uid
@@ -700,6 +735,22 @@ service cloud.firestore {
         || isValidStudentClaimIncrement()
       );
       allow delete: if false;
+    }
+
+    // Public content campaigns, lead identities, engagement tokens and guest
+    // attempts are mediated by trusted Cloud Functions to prevent scraping,
+    // contact spoofing and cross-tutor disclosure.
+    match /contentShareLinks/{documentId} {
+      allow read, create, update, delete: if false;
+    }
+    match /tutorLeadContacts/{documentId} {
+      allow read, create, update, delete: if false;
+    }
+    match /contentShareEngagements/{documentId} {
+      allow read, create, update, delete: if false;
+    }
+    match /sharedContentAttempts/{documentId} {
+      allow read, create, update, delete: if false;
     }
 
     match /registrationLinkEnrollments/{enrollmentId} {
@@ -969,13 +1020,31 @@ service cloud.firestore {
           && request.auth.token.email != null
           && resource.data.createdBy == request.auth.token.email)
         || (isAdmin() && sameInstitution(resource.data))
-        || (hasRole('student') && resource.data.courseUnitId != null && (hasCourseUnitAssignment(resource.data.courseUnitId) || hasMarketplaceCourseAccess(resource.data.courseUnitId)))
+        || (hasRole('student')
+          && resource.data.keys().hasAny(['status'])
+          && resource.data.status == 'published'
+          && (
+            (resource.data.keys().hasAny(['courseUnitId'])
+              && resource.data.courseUnitId != null
+              && (hasCourseUnitAssignment(resource.data.courseUnitId)
+                || hasLegacyEnrollment(resource.data.courseUnitId)
+                || hasMarketplaceCourseAccess(resource.data.courseUnitId)))
+            || (resource.data.keys().hasAny(['courseId'])
+              && resource.data.courseId != null
+              && (hasCourseUnitAssignment(resource.data.courseId)
+                || hasLegacyEnrollment(resource.data.courseId)
+                || hasMarketplaceCourseAccess(resource.data.courseId)))
+            || (resource.data.keys().hasAny(['programmeId'])
+              && resource.data.programmeId != null
+              && hasProgrammeAssignment(resource.data.programmeId))
+          ))
       );
       allow create: if isTutorOrAdmin()
         && request.resource.data.ownerUserId == request.auth.uid
         && request.resource.data.createdByUid == request.auth.uid
         && request.resource.data.createdBy == request.auth.uid
-        && request.auth.uid in request.resource.data.assignedTutorIds;
+        && request.auth.uid in request.resource.data.assignedTutorIds
+        && validCreateInstitution(request.resource.data);
       // Existing legacy drafts can be migrated by their original authenticated
       // tutor. An update must atomically stamp the canonical UID ownership
       // fields; deletion is allowed only to that same verified email owner.
@@ -993,6 +1062,42 @@ service cloud.firestore {
           && resource.data.keys().hasAny(['createdBy'])
           && request.auth.token.email != null
           && resource.data.createdBy == request.auth.token.email);
+    }
+
+    match /examinationSubmissions/{documentId} {
+      allow read: if signedIn() && (
+        resource.data.studentId == request.auth.uid
+        || resource.data.ownerUserId == request.auth.uid
+        || (isAdmin() && sameInstitution(resource.data))
+      );
+      allow create: if signedIn()
+        && (hasRole('student') || hasCanonicalStudent())
+        && request.resource.data.studentId == request.auth.uid
+        && request.resource.data.status == 'submitted'
+        && request.resource.data.keys().hasAll(['examinationId', 'courseUnitId', 'ownerUserId', 'answerText'])
+        && get(/databases/$(database)/documents/examinations/$(request.resource.data.examinationId)).data.status == 'published'
+        && get(/databases/$(database)/documents/examinations/$(request.resource.data.examinationId)).data.courseUnitId == request.resource.data.courseUnitId
+        && (
+          hasCourseUnitAssignment(request.resource.data.courseUnitId)
+          || hasMarketplaceCourseAccess(request.resource.data.courseUnitId)
+          || (
+            get(/databases/$(database)/documents/examinations/$(request.resource.data.examinationId)).data.keys().hasAny(['programmeId'])
+            && hasProgrammeAssignment(
+              get(/databases/$(database)/documents/examinations/$(request.resource.data.examinationId)).data.programmeId
+            )
+          )
+        );
+      allow update: if isTutorOrAdmin()
+        && resource.data.ownerUserId == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['score', 'totalMarks', 'percentage', 'tutorFeedback', 'status', 'markedAt', 'markedByUid', 'aiSuggestedScore', 'aiSuggestedFeedback', 'aiMarkedAt', 'released', 'releasedAt']);
+      allow delete: if false;
+    }
+
+    match /examinationMarkingReviews/{documentId} {
+      allow read: if isTutorOrAdmin() && (resource.data.ownerUserId == request.auth.uid || isAdmin());
+      allow create: if isTutorOrAdmin() && request.resource.data.ownerUserId == request.auth.uid;
+      allow update: if isTutorOrAdmin() && resource.data.ownerUserId == request.auth.uid;
+      allow delete: if false;
     }
 
     match /osceStations/{documentId} {
@@ -1049,6 +1154,16 @@ service cloud.firestore {
         || (signedIn() && resource.data.tenantId is string && canManageTenant(resource.data.tenantId));
       allow create, update, delete: if isPlatformAdmin();
     }
+    // Storage metering ledger.
+    // Members may read usage for their own active tenant.
+    // All mutations are performed exclusively by trusted Cloud Functions.
+    match /tenantStorageUsage/{tenantId} {
+      allow read: if isPlatformAdmin()
+        || hasTenantMembership(tenantId);
+
+      allow create, update, delete: if false;
+    }
+
     match /plans/{documentId} {
       allow read: if signedIn();
       // Plans are written only by trusted Cloud Functions.
@@ -1271,6 +1386,181 @@ service cloud.firestore {
       allow create, update, delete: if false;
     }
 
+    match /seminars/{seminarId} {
+      allow create: if isTutorOrAdmin()
+        && request.resource.data.ownerUid == request.auth.uid;
+      allow get, list: if isAdmin() || (isTutorOrAdmin() && (
+        resource.data.ownerUid == request.auth.uid
+        || (resource.data.committeeUids is list && request.auth.uid in resource.data.committeeUids)));
+      allow update: if isAdmin() || (ownsSeminar(seminarId)
+        && request.resource.data.ownerUid == resource.data.ownerUid)
+        || (canManageSeminar(seminarId)
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && request.resource.data.committeeUids == resource.data.committeeUids
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'tasks', 'attendance', 'scores', 'budget',
+            'updatedByUid', 'updatedByName', 'updatedAt'
+          ]));
+      allow delete: if isAdmin() || (isTutorOrAdmin() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /seminarEvents/{documentId} {
+      allow read: if true;
+      allow create: if canManageSeminar(request.resource.data.seminarId);
+      allow update: if canManageSeminar(resource.data.seminarId)
+        && request.resource.data.seminarId == resource.data.seminarId;
+      allow delete: if canManageSeminar(resource.data.seminarId);
+    }
+    match /seminarParticipants/{documentId} {
+      allow read: if true;
+      allow create: if canManageSeminar(request.resource.data.seminarId);
+      allow update: if canManageSeminar(resource.data.seminarId)
+        && request.resource.data.seminarId == resource.data.seminarId;
+      allow delete: if canManageSeminar(resource.data.seminarId);
+    }
+    match /seminarResources/{documentId} {
+      allow read: if true;
+      allow create: if canManageSeminar(request.resource.data.seminarId);
+      allow update: if canManageSeminar(resource.data.seminarId)
+        && request.resource.data.seminarId == resource.data.seminarId;
+      allow delete: if canManageSeminar(resource.data.seminarId);
+    }
+    match /seminarJudgeScores/{documentId} {
+      allow read: if true;
+      allow create, update: if (isAdmin() || ownsSeminar(request.resource.data.seminarId)
+          || hasSeminarRole(request.resource.data.seminarId, 'Judge')
+          || hasSeminarRole(request.resource.data.seminarId, 'Competition and Assessment Coordinator'))
+        && request.resource.data.judgeUid == request.auth.uid
+        && request.resource.data.maximum > 0
+        && request.resource.data.total >= 0
+        && request.resource.data.total <= request.resource.data.maximum;
+      allow delete: if isAdmin() || (canManageSeminar(resource.data.seminarId) && resource.data.judgeUid == request.auth.uid);
+    }
+    match /seminarAudienceScores/{documentId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && seminarExists(request.resource.data.seminarId)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.maximum > 0
+        && exists(/databases/$(database)/documents/seminarEvents/$(request.resource.data.eventId))
+        && request.resource.data.maximum == get(/databases/$(database)/documents/seminarEvents/$(request.resource.data.eventId)).data.rubricMaximum
+        && request.resource.data.total >= 0
+        && request.resource.data.total <= 100;
+      allow update: if signedIn()
+        && request.resource.data.seminarId == resource.data.seminarId
+        && request.resource.data.userId == request.auth.uid
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.maximum > 0
+        && exists(/databases/$(database)/documents/seminarEvents/$(request.resource.data.eventId))
+        && request.resource.data.maximum == get(/databases/$(database)/documents/seminarEvents/$(request.resource.data.eventId)).data.rubricMaximum
+        && request.resource.data.total >= 0
+        && request.resource.data.total <= 100;
+      allow delete: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+    }
+    match /seminarAudienceAttempts/{documentId} {
+      allow read: if true;
+      allow create: if signedIn()
+        && seminarExists(request.resource.data.seminarId)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.maximum > 0
+        && request.resource.data.score >= 0
+        && request.resource.data.score <= request.resource.data.maximum;
+      allow update: if signedIn()
+        && request.resource.data.seminarId == resource.data.seminarId
+        && request.resource.data.userId == request.auth.uid
+        && resource.data.userId == request.auth.uid
+        && request.resource.data.maximum > 0
+        && request.resource.data.score >= 0
+        && request.resource.data.score <= request.resource.data.maximum;
+      allow delete: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+    }
+
+    match /seminarSessions/{sessionId} {
+      allow read: if true;
+      allow create: if canManageSeminar(request.resource.data.seminarId);
+      allow update: if canManageSeminar(resource.data.seminarId)
+        && request.resource.data.seminarId == resource.data.seminarId;
+      allow delete: if canManageSeminar(resource.data.seminarId);
+    }
+
+    match /seminarAttendance/{attendanceId} {
+      allow read: if signedIn() && (
+        resource.data.userId == request.auth.uid
+        || canManageSeminar(resource.data.seminarId));
+      allow create: if signedIn()
+        && seminarExists(request.resource.data.seminarId)
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.status == 'pending';
+      allow update: if isAdmin() || ownsSeminar(resource.data.seminarId)
+        || (hasSeminarRole(resource.data.seminarId, 'Registration and Attendance Coordinator')
+          && request.resource.data.seminarId == resource.data.seminarId
+          && request.resource.data.userId == resource.data.userId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'verifiedAt', 'updatedAt'
+          ]));
+      allow delete: if isAdmin() || ownsSeminar(resource.data.seminarId);
+    }
+
+    match /seminarQuestions/{questionId} {
+      allow read: if canManageSeminar(resource.data.seminarId);
+      allow create: if isAdmin() || ownsSeminar(request.resource.data.seminarId)
+        || hasSeminarRole(request.resource.data.seminarId, 'Departmental Track Coordinator');
+      allow update: if (isAdmin() || ownsSeminar(resource.data.seminarId)
+          || hasSeminarRole(resource.data.seminarId, 'Departmental Track Coordinator'))
+        && request.resource.data.seminarId == resource.data.seminarId;
+      allow delete: if isAdmin() || ownsSeminar(resource.data.seminarId)
+        || hasSeminarRole(resource.data.seminarId, 'Departmental Track Coordinator');
+    }
+
+    match /seminarParticipantResponses/{responseId} {
+      allow read: if true;
+      allow create: if canManageSeminar(request.resource.data.seminarId);
+      allow update: if canManageSeminar(resource.data.seminarId)
+        && request.resource.data.seminarId == resource.data.seminarId
+        && request.resource.data.participantId == resource.data.participantId
+        && request.resource.data.questionId == resource.data.questionId;
+      allow delete: if canManageSeminar(resource.data.seminarId);
+    }
+
+    match /seminarParticipantSubmissions/{submissionId} {
+      allow read: if signedIn() && (
+        resource.data.userId == request.auth.uid
+        || canManageSeminar(resource.data.seminarId));
+      allow create, update, delete: if false;
+    }
+
+    match /seminarQuestionAttempts/{attemptId} {
+      allow read: if signedIn() && (
+        resource.data.userId == request.auth.uid
+        || canManageSeminar(resource.data.seminarId));
+      allow create, update, delete: if false;
+    }
+
+    match /seminarAudienceLeaderboard/{entryId} {
+      allow read: if true;
+      allow create, update, delete: if false;
+    }
+
+    match /seminarCommittee/{memberId} {
+      allow read: if isAdmin() || canManageSeminar(resource.data.seminarId);
+      allow create: if isAdmin() || ownsSeminar(request.resource.data.seminarId);
+      allow update: if isAdmin() || (ownsSeminar(resource.data.seminarId)
+        && request.resource.data.seminarId == resource.data.seminarId);
+      allow delete: if isAdmin() || ownsSeminar(resource.data.seminarId);
+    }
+    match /seminarCommitteeTasks/{taskId} {
+      allow read: if isAdmin() || canManageSeminar(resource.data.seminarId);
+      allow create: if isAdmin() || ownsSeminar(request.resource.data.seminarId);
+      allow delete: if isAdmin() || ownsSeminar(resource.data.seminarId);
+      allow update: if isAdmin() || (isTutorOrAdmin() &&
+        request.resource.data.seminarId == resource.data.seminarId
+        && (
+        ownsSeminar(resource.data.seminarId)
+        || (resource.data.assigneeUid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','updatedAt']))
+        ));
+    }
+
 
     // RC4 Batch 3 commerce records. Trusted Functions own all writes.
     match /commerceOrders/{documentId} {
@@ -1289,3 +1579,4 @@ service cloud.firestore {
     }
   }
 }
+

@@ -34,8 +34,14 @@ test('Flutterwave webhook uses timing-safe legacy verification and receipt idemp
 
 test('Storage validates tenant and user upload content types', async () => {
   const rules = await read('storage.rules');
-  assert.match(rules, /validAllowedUpload\(\)/);
-  assert.match(rules, /validImage\(\) \|\| validDocument\(\)/);
+  assert.match(rules, /function validAllowedUpload\(\)\s*\{\s*return validImage\(\)\s*\|\|\s*validDocument\(\)\s*\|\|\s*validMedia\(\);/);
+  for (const path of ['/tenants/{tenantId}/uploads/{uploaderUid}/{folder}/{fileName}', '/users/{userId}/uploads/{folder}/{fileName}']) {
+    const start = rules.indexOf(`match ${path} {`);
+    assert.notEqual(start, -1);
+    const block = rules.slice(start, rules.indexOf('\n    }', start));
+    assert.match(block, /allow create: if [^;]+validAllowedUpload\(\);/);
+    assert.match(block, /allow update: if [^;]+validAllowedUpload\(\);/);
+  }
 });
 
 test('Hosting provides baseline browser security headers', async () => {

@@ -1,4 +1,4 @@
-﻿import test from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 
@@ -25,7 +25,11 @@ test('storage rules are default deny and never use expiring test mode', async ()
 test('storage rules restrict legacy teaching uploads to tutor or admin roles', async () => {
   const rules = await read('storage.rules');
   assert.match(rules, /function isTutorOrAdmin\(\)/);
-  assert.match(rules, /folder in \['images', 'pdfs', 'powerpoints', 'videos', 'audio', 'documents', 'html5', 'lesson-resources'\]/);
+  const start = rules.indexOf('match /{folder}/{fileName} {');
+  assert.notEqual(start, -1);
+  const legacy = rules.slice(start, rules.indexOf('\n    }', start));
+  assert.match(legacy, /allow create, update: if false;/);
+  assert.match(legacy, /allow delete: if isTutorOrAdmin\(\)\s*&& folder in \[\s*'images',\s*'pdfs',\s*'powerpoints',\s*'videos',\s*'audio',\s*'documents',\s*'html5',\s*'lesson-resources'\s*\];/);
   assert.match(rules, /allow create: if belongsToTenant\(tenantId\)[\s\S]*isTutorOrAdmin\(\)/);
   assert.match(rules, /allow create, update: if false;/);
 });

@@ -6,8 +6,11 @@ const registrationLinks = fs.readFileSync("src/firebase/registrationLinks.ts", "
 const registrationPage = fs.readFileSync("src/pages/RegistrationLinksPage.tsx", "utf8");
 const functions = fs.readFileSync("functions/src/index.ts", "utf8");
 
-test("tutor-created registration links never inherit institution ownership", () => {
-  assert.match(registrationLinks, /profile\.role === "tutor" \? undefined/);
+test("tutor-created registration links retain tutor ownership and selected institution context", () => {
+  assert.match(registrationLinks, /ownerRole: profile\.role/);
+  assert.match(registrationLinks, /tutorId: profile\.role === "tutor" \? profile\.uid : input\.tutorId/);
+  assert.match(registrationLinks, /institutionId: input\.institutionId \|\| \(profile\.role === "admin" \? profile\.institutionId : undefined\)/);
+  assert.match(functions, /if \(!tutorOwned && linkInstitutionId\)/);
   assert.match(functions, /const tutorOwned = ownerRole === "tutor"/);
   assert.match(functions, /institutionId: linkInstitutionId \|\| null/);
   assert.match(functions, /ownerUserId: tutorOwned \? owningTutorId/);
@@ -24,5 +27,7 @@ test("tutors can trace and repair learners who joined their registration links",
   assert.match(registrationLinks, /getTutorRegistrationLinkStudents/);
   assert.match(registrationPage, /Registered learners/);
   assert.match(functions, /export const getTutorRegistrationLinkStudents/);
-  assert.match(functions, /ownership repair/);
+  assert.match(functions, /Repair ownership fields only/);
+  assert.match(functions, /where\("createdByUid", "==", uid\)/);
+  assert.match(functions, /const link = linkByCode\.get\(code\);\s*if \(!link\) continue/);
 });
