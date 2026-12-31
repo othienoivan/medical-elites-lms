@@ -8,7 +8,7 @@ import {
   Star,
   Store,
 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 
 import {
@@ -19,6 +19,7 @@ import {
   type MarketplaceProduct,
 } from "../../domains/marketplace";
 import useAuth from "../../hooks/useAuth";
+import PaymentMethodSelector, { type MarketplacePaymentMethod } from "../../components/marketplace/PaymentMethodSelector";
 
 function money(amount: number, currency: string) {
   return new Intl.NumberFormat("en-UG", {
@@ -43,6 +44,9 @@ function ProductDetails() {
   const [loadError, setLoadError] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [buying, setBuying] = useState(false);
+  const [paymentMethod, setPaymentMethod] = useState<MarketplacePaymentMethod | null>(null);
+  const [phone, setPhone] = useState("");
+  const submitting = useRef(false);
   const [couponCode, setCouponCode] = useState("");
   const [couponSummary, setCouponSummary] = useState<{ discountAmount: number; totalAmount: number; currency: string } | null>(null);
   const [related, setRelated] = useState<MarketplaceProduct[]>([]);
@@ -129,7 +133,9 @@ function ProductDetails() {
     }
   };
 
-  const handleBuyNow = async () => {
+  const handleBuyNow = async (event: FormEvent) => {
+    event.preventDefault();
+    if (submitting.current) return;
     if (!currentUser) {
       navigate("/login");
       return;
@@ -138,12 +144,22 @@ function ProductDetails() {
       setMessage("You cannot purchase your own product.");
       return;
     }
+    if (!paymentMethod) {
+      setMessage("Choose Bank card or Mobile Money before continuing.");
+      return;
+    }
+    if (paymentMethod === "mobile_money" && !phone.trim()) {
+      setMessage("Enter your Mobile Money number.");
+      return;
+    }
+    submitting.current = true;
     setBuying(true);
     setMessage(null);
     try {
       const result = await MarketplaceCommerceService.buyProduct({
         productId: product.id,
-        paymentMethod: "card",
+        paymentMethod,
+        phoneNumber: paymentMethod === "mobile_money" ? phone.trim() : undefined,
         returnUrl: `${window.location.origin}/student/purchases?payment=complete`,
         idempotencyKey: crypto.randomUUID(),
         couponCode: couponCode.trim().toUpperCase() || undefined,
@@ -151,6 +167,7 @@ function ProductDetails() {
       window.location.assign(result.checkoutUrl);
     } catch (cause) {
       setMessage(cause instanceof Error ? cause.message : "Unable to start checkout.");
+      submitting.current = false;
       setBuying(false);
     }
   };
@@ -330,15 +347,17 @@ function ProductDetails() {
                   <label className="text-xs font-black uppercase text-slate-600">Coupon code</label>
                   <div className="mt-2 flex gap-2"><input value={couponCode} onChange={(e)=>{setCouponCode(e.target.value.toUpperCase());setCouponSummary(null);setMessage(null);}} className="min-w-0 flex-1 rounded-lg border bg-white px-3 py-2" placeholder="Enter code" aria-label="Coupon code"/><button type="button" onClick={() => void handleApplyCoupon()} className="rounded-lg border border-brand-primary px-3 py-2 text-sm font-black text-brand-link">Apply</button></div>
                 </div>
-                <button
-                  type="button"
-                  disabled={buying}
-                  onClick={() => void handleBuyNow()}
-                  className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-brand-primary px-5 py-4 font-bold text-brand-on-primary disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  <ShoppingCart size={20} />
-                  {buying ? "Opening secure checkout…" : "Buy now"}
-                </button>
+                <form onSubmit={handleBuyNow} className="mt-5 space-y-4">
+                  <PaymentMethodSelector method={paymentMethod} onMethodChange={method => { setPaymentMethod(method); setMessage(null); }} phone={phone} onPhoneChange={setPhone} disabled={buying}/>
+                  <button
+                    type="submit"
+                    disabled={buying || !paymentMethod || (paymentMethod === "mobile_money" && !phone.trim())}
+                    className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-brand-primary px-5 py-4 font-bold text-brand-on-primary disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    <ShoppingCart size={20} />
+                    {buying ? "Opening secure checkout…" : "Buy now"}
+                  </button>
+                </form>
 
                 <button
                   type="button"

@@ -1,7 +1,8 @@
-import { ArrowLeft, CreditCard, ShieldCheck, Smartphone } from "lucide-react";
+import { ArrowLeft, ShieldCheck } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Link, Navigate } from "react-router-dom";
 import useAuth from "../../hooks/useAuth";
+import PaymentMethodSelector, { type MarketplacePaymentMethod } from "../../components/marketplace/PaymentMethodSelector";
 import { MarketplaceCommerceService, type MarketplaceCart } from "../../domains/marketplace";
 
 function money(amount: number, currency: string) {
@@ -19,7 +20,7 @@ function Checkout({ uid, name, initialEmail }: { uid: string; name: string; init
   const [fullName, setFullName] = useState(name);
   const [email, setEmail] = useState(initialEmail);
   const [phone, setPhone] = useState("");
-  const [method, setMethod] = useState<"card" | "mobile_money">("mobile_money");
+  const [method, setMethod] = useState<MarketplacePaymentMethod | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
@@ -38,10 +39,12 @@ function Checkout({ uid, name, initialEmail }: { uid: string; name: string; init
   async function checkout(event: FormEvent) {
     event.preventDefault();
     if (!cart?.items.length || submitting.current || mixedCurrency) return;
+    if (!method) { setError("Choose Bank card or Mobile Money before continuing."); return; }
+    if (method === "mobile_money" && !phone.trim()) { setError("Enter your Mobile Money number."); return; }
     submitting.current = true; setSaving(true); setError(null);
     try {
       const result = await MarketplaceCommerceService.checkout({
-        fullName, email, phoneNumber: phone, paymentMethod: method,
+        fullName, email, phoneNumber: method === "mobile_money" ? phone.trim() : undefined, paymentMethod: method,
         returnUrl: `${window.location.origin}/marketplace/orders?payment=complete`,
         idempotencyKey: `cart-${uid}-${Date.now()}`,
       });
@@ -62,13 +65,10 @@ function Checkout({ uid, name, initialEmail }: { uid: string; name: string; init
           <fieldset disabled={saving} className="mt-5 grid gap-5">
             <label className="grid gap-2 text-sm font-semibold text-slate-700">Full name<input required autoComplete="name" className="input" value={fullName} onChange={e => setFullName(e.target.value)}/></label>
             <label className="grid gap-2 text-sm font-semibold text-slate-700">Email<input required type="email" autoComplete="email" className="input" value={email} onChange={e => setEmail(e.target.value)}/></label>
-            <fieldset><legend className="mb-3 text-sm font-semibold text-slate-700">Payment method</legend><div className="grid gap-3 sm:grid-cols-2">
-              {[{ value: "mobile_money" as const, label: "Mobile Money", icon: Smartphone }, { value: "card" as const, label: "Card", icon: CreditCard }].map(({value,label,icon: Icon}) => <label key={value} className={`flex cursor-pointer items-center gap-3 rounded-xl border p-4 font-semibold ${method === value ? "border-brand-primary bg-brand-soft text-brand-link" : "border-slate-200 text-slate-700"}`}><input type="radio" name="paymentMethod" value={value} checked={method === value} onChange={() => setMethod(value)} className="accent-brand-primary"/><Icon size={21}/>{label}</label>)}
-            </div></fieldset>
-            {method === "mobile_money" && <label className="grid gap-2 text-sm font-semibold text-slate-700">Mobile Money number<input required type="tel" autoComplete="tel" className="input" value={phone} onChange={e => setPhone(e.target.value)} placeholder="2567XXXXXXXX"/></label>}
+            <PaymentMethodSelector method={method} onMethodChange={value => { setMethod(value); setError(null); }} phone={phone} onPhoneChange={setPhone} disabled={saving}/>
             {error && <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>}
             {mixedCurrency && <p role="alert" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Your cart contains multiple currencies. Return to the cart and keep items in one currency.</p>}
-            <button type="submit" disabled={saving || mixedCurrency} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-brand-primary px-5 py-3 font-bold text-brand-on-primary hover:bg-brand-hover disabled:opacity-60"><ShieldCheck size={20}/>{saving ? "Opening Flutterwave…" : "Continue to payment"}</button>
+            <button type="submit" disabled={saving || mixedCurrency || !method || (method === "mobile_money" && !phone.trim())} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-brand-primary px-5 py-3 font-bold text-brand-on-primary hover:bg-brand-hover disabled:opacity-60"><ShieldCheck size={20}/>{saving ? "Opening Flutterwave…" : "Continue to payment"}</button>
           </fieldset>
           <p className="mt-4 text-sm leading-6 text-slate-600">Payment is completed on Flutterwave. The server confirms the final amount and purchase before granting access.</p>
         </form>

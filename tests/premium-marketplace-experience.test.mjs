@@ -30,7 +30,8 @@ test("checkout preserves server authority, payment choices, redirects and failur
   assert.match(checkout, /window\.location\.assign\(result\.checkoutUrl\)/);
   assert.match(checkout, /marketplace\/orders\?payment=complete/);
   assert.match(checkout, /"mobile_money"/);
-  assert.match(checkout, /"card"/);
+  assert.match(checkout, /<PaymentMethodSelector/);
+  assert.match(read("src/components/marketplace/PaymentMethodSelector.tsx"), /value: "card"/);
   assert.match(checkout, /submitting\.current/);
   assert.match(checkout, /mixedCurrency/);
   assert.match(checkout, /Unable to load your cart/);
