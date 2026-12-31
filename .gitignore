@@ -18,3 +18,5 @@ coverage/
 
 # Isolated staging build output
 dist-staging/
+functions-examination-staging/
+firebase.examination-staging.generated.json

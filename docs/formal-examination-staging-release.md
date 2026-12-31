@@ -1,5 +1,5 @@
 # Phase 3C — staging release and audit
-**No live migration or deployment is performed by this commit.**
+**No production migration or deployment is performed by this commit.**
 
 ## Release target
 Approved staging ID: `medical-elites-lms-staging` (availability not yet verified).
@@ -54,7 +54,7 @@ and verify old links fail while authorized tutor downloads succeed.
 Cloud Storage metadata and Firestore are not atomic; run remediation during
 an approved cutover and re-audit afterward.
 
-## Staging build and deployment (only after provisioning)
+## Examination-only staging build and deployment (only after provisioning)
 Copy `.env.staging.example` to `.env.staging.local` and fill in **only**
 the staging project's actual web configuration. The guard rejects missing,
 mismatched or production project/domain/bucket values and overrides any
@@ -64,14 +64,45 @@ Firebase console; these cannot be independently verified offline.
 npm ci
 npm ci --prefix functions
 npm run release:check
-npm --prefix functions run build
 node scripts/build-firebase-staging.mjs
-firebase deploy --config firebase.staging.json --project medical-elites-lms-staging --only firestore,storage,functions,hosting
+node scripts/prepare-examination-staging.mjs --project medical-elites-lms-staging
 ```
-Verify `firebase projects:list` and the new staging project's billing and
-test secrets first. The build outputs to `dist-staging`; never deploy
-that config with the production project. Deployment brings the full
-candidate, prerequisite functions and indexes together, not solely Phase 3B.
+The preparation command generates an isolated Functions source directory and
+Firebase configuration. It installs from the committed Functions lockfile,
+compiles source, and validates the SDK-generated manifest: exactly 24
+allowlisted callable/scheduled functions, two one-minute schedules, no
+extensions, no global parameters and no endpoint secret bindings. It refuses
+production/mixed project identifiers and unexpected bucket names, and does not
+change the production entry point, package manifest, or release config. The
+temporary generated entry point intentionally clears only the reviewed unused
+global secret declarations after checking the exported functions. This uses an
+internal Firebase SDK API, so a dependency upgrade must pass manifest validation
+before deployment. Generated files are ignored by Git. The original production
+Functions entry point is unchanged.
+
+After validating the prepared manifest, verify the staging project and billing,
+and run the same guarded command with `--replace-generated --deploy` only when
+authorized to deploy. It rebuilds the generated directory, verifies the frontend
+asset isolation, and deploys only the allowlisted functions plus the stage
+Hosting, rules and indexes; it will not deploy payment, AI or Daily functions.
+It uses an explicit staging project and per-function filters; do not substitute
+the production project. The script does not create any secrets.
+
+Run the authenticated synthetic test from the repository root on authenticated
+Google Cloud Shell or a Linux terminal with gcloud, project owner-approved
+staging fixture permissions, enabled email/password authentication, and the
+staging client config:
+```
+node scripts/test-live-examination-staging.mjs --project medical-elites-lms-staging --confirm-synthetic-writes medical-elites-lms-staging
+```
+It creates five disposable synthetic accounts, seeds explicitly scoped fixture
+records, exercises the 31 live checks including a real scheduler expiry, and
+attempts to delete only its own fixture records and rate-limit entries. Any
+test or cleanup error is a nonzero exit. Never run against production.
+For the broader full-app staging integration test, use dedicated test secrets
+and review the full-app staging configuration separately. The examination-only
+deployment is not sufficient to test every LMS feature.
+
 Run Storage CORS, IAM and Scheduler checks in the real staging bucket.
 
 ## Acceptance and cutover

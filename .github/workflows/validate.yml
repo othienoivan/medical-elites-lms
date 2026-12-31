@@ -36,6 +36,7 @@ jobs:
           cache-dependency-path: functions/package-lock.json
       - run: npm ci --prefix functions
       - run: npm --prefix functions run lint
+      - run: node scripts/prepare-examination-staging.mjs --project medical-elites-lms-staging
   academic-integrity-rules:
     runs-on: ubuntu-latest
     timeout-minutes: 15
