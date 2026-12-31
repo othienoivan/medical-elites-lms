@@ -9,7 +9,7 @@ export type SharedAccess = { contactId:string;accessToken:string;contentType:Sha
 export type SharedResultAccess = { attempt:SharedAttemptResult;content:Record<string,unknown>|null;contentType:SharedContentType;nicheName:string };
 export type ContentCampaignData = { links:Array<Record<string,unknown>>;contacts:Array<Record<string,unknown>>;attempts:Array<Record<string,unknown>> };
 
-export async function createContentShareLink(input:{campaignName:string;nicheName:string;contentType:SharedContentType;resourceId:string}){
+export async function createContentShareLink(input:{campaignName:string;nicheName:string;contentType:SharedContentType;resourceId:string;confirmPublicExamination?:boolean}){
   const call=httpsCallable<typeof input,{code:string;path:string;assessmentGroupId:string}>(functions,"createTutorContentShareLink");return (await call(input)).data;
 }
 export async function getContentShareLink(code:string){const call=httpsCallable<{code:string},SharedLinkMetadata>(functions,"getTutorContentShareLink");return (await call({code})).data;}

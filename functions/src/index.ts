@@ -3,6 +3,7 @@ import { getAuth } from "firebase-admin/auth";
 import { getStorage } from "firebase-admin/storage";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
+import { createFormalExaminationHandlers } from "./formalExaminations";
 import { onSchedule } from "firebase-functions/v2/scheduler";
 import { assessmentDurationMs, assessmentDeadline, sessionAnswers, chooseSessionAnswers } from "./assessmentSessionPolicy";
 import { onDocumentUpdated, onDocumentWritten } from "firebase-functions/v2/firestore";
@@ -1905,6 +1906,12 @@ async function learnerCourseIds(uid: string, tx?: FirebaseFirestore.Transaction)
   for (const id of verified) assigned.add(id);
   return assigned;
 }
+
+export const {
+  getStudentExaminationCatalogue, getStudentFormalExamination, getStudentFormalExaminationResults,
+  startFormalExamination, saveFormalExaminationAnswers, submitFormalExamination,
+  finalizeExpiredFormalExaminations, reviewFormalExamination,
+} = createFormalExaminationHandlers(db, learnerCourseIds, consumeRateLimit);
 
 async function userHasCourseAccess(uid: string, courseUnitId: string): Promise<boolean> {
   if (!courseUnitId) return false;
@@ -5507,7 +5514,7 @@ export const createTutorContentShareLink = onCall(
     if (!resource.exists) throw new HttpsError("not-found", "The selected content was not found.");
     const ownerIds = [resource.get("ownerUserId"),resource.get("createdByUid"),resource.get("createdBy")].map((value)=>financeText(value,180));
     const assigned = Array.isArray(resource.get("assignedTutorIds")) ? resource.get("assignedTutorIds") as unknown[] : [];
-    if (!ownerIds.includes(tutorId) && !assigned.map((value)=>financeText(value,180)).includes(tutorId) && profile.get("role") !== "admin") {
+    if (!ownerIds.includes(tutorId) && !assigned.map((value)=>financeText(value,180)).includes(tutorId) && !(profile.get("role") === "admin" && (contentType !== "examination" || (profile.get("institutionId") && profile.get("institutionId") === resource.get("institutionId"))))) {
       throw new HttpsError("permission-denied", "You can share only content that belongs to you.");
     }
     const published = contentType === "lesson"
@@ -5515,13 +5522,27 @@ export const createTutorContentShareLink = onCall(
       : String(resource.get("status") ?? "") === "published";
     if (!published) throw new HttpsError("failed-precondition", "Publish this content before creating a public share link.");
     const code = sharedContentCode();
-    await db.collection("contentShareLinks").doc(code).set({
+    const linkData = {
       code, tutorId, tutorName: financeText(profile.get("fullName") ?? profile.get("displayName"),240) || "Medical Elites Tutor",
       campaignName, nicheName, assessmentGroupId: code, contentType, resourceId,
       resourceTitle: financeText(resource.get("title") ?? resource.get("examinationName"),300) || "Shared learning content",
       status: "active", uniqueLeadCount: 0, accessCount: 0, submissionCount: 0,
       createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
-    });
+    };
+    if (contentType === "examination") {
+      await db.runTransaction(async transaction => {
+        const modeRef = db.doc(`examinationDeliveryModes/${resourceId}`);
+        const mode = await transaction.get(modeRef);
+        if (mode.get("mode") === "private") throw new HttpsError("failed-precondition", "This paper is reserved for private sittings. Create a separate public campaign copy.");
+        if (input.confirmPublicExamination !== true) throw new HttpsError("failed-precondition", "Confirm that this examination copy may be shared publicly.");
+        const live = await transaction.get(resource.ref);
+        const liveOwner = [live.get("ownerUserId"), live.get("createdByUid"), live.get("createdBy")].includes(tutorId);
+        const liveAssigned = Array.isArray(live.get("assignedTutorIds")) && live.get("assignedTutorIds").includes(tutorId);
+        if (profile.get("isActive") === false || !live.exists || live.get("status") !== "published" || (!liveOwner && !liveAssigned && !(profile.get("role") === "admin" && profile.get("institutionId") && profile.get("institutionId") === live.get("institutionId")))) throw new HttpsError("permission-denied", "This paper cannot be shared.");
+        transaction.set(modeRef, {mode:"public",updatedAt:FieldValue.serverTimestamp()}, {merge:true});
+        transaction.create(db.collection("contentShareLinks").doc(code), linkData);
+      });
+    } else await db.collection("contentShareLinks").doc(code).set(linkData);
     return { code, path: `/share/${code}`, assessmentGroupId: code };
   },
 );
@@ -5543,6 +5564,7 @@ async function sharedResourcePayload(type: SharedContentType, resourceId: string
   if (!snap.exists) throw new HttpsError("not-found", "Shared content no longer exists.");
   const row = snap.data() ?? {};
   if (type === "lesson") return { id:snap.id,title:row.title,description:row.description,estimatedMinutes:row.estimatedMinutes,learningObjectives:row.learningObjectives??[],sections:row.sections??[],blocks:row.blocks??[],resources:row.resources??[] };
+  if (type === "examination" && (await db.doc(`examinationDeliveryModes/${resourceId}`).get()).get("mode") === "private") throw new HttpsError("permission-denied", "This paper is reserved for private sittings.");
   if (type === "examination") return { id:snap.id,title:row.title,description:row.description,timeAllowed:row.timeAllowed,durationMinutes:row.durationMinutes,totalMarks:row.totalMarks??row.targetMarks??100,candidateInstructions:row.candidateInstructions,uploadedExamExtractedText:row.uploadedExamExtractedText??"" };
   const refs = Array.isArray(row.questions) ? row.questions as Array<Record<string,unknown>> : [];
   const questions = [] as Array<Record<string,unknown>>;

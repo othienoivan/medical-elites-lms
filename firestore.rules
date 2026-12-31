@@ -960,34 +960,12 @@ service cloud.firestore {
     }
 
     match /examinations/{documentId} {
-      allow read: if signedIn() && (
-        ownsRecord(resource.data)
-        || assignedTutor(resource.data)
-        // Legacy examination drafts stored the verified tutor email in
-        // `createdBy` instead of the UID. This is intentionally restricted to
-        // the authenticated token's own verified email for compatibility.
-        || (resource.data.keys().hasAny(['createdBy'])
-          && request.auth.token.email != null
-          && resource.data.createdBy == request.auth.token.email)
+      // Full papers and marking guides are staff-only. Learners use projected callables.
+      allow read: if isTutorOrAdmin() && (
+        ownsRecord(resource.data) || assignedTutor(resource.data)
         || (isAdmin() && sameInstitution(resource.data))
-        || (hasRole('student')
-          && resource.data.keys().hasAny(['status'])
-          && resource.data.status == 'published'
-          && (
-            (resource.data.keys().hasAny(['courseUnitId'])
-              && resource.data.courseUnitId != null
-              && (hasCourseUnitAssignment(resource.data.courseUnitId)
-                || hasLegacyEnrollment(resource.data.courseUnitId)
-                || hasMarketplaceCourseAccess(resource.data.courseUnitId)))
-            || (resource.data.keys().hasAny(['courseId'])
-              && resource.data.courseId != null
-              && (hasCourseUnitAssignment(resource.data.courseId)
-                || hasLegacyEnrollment(resource.data.courseId)
-                || hasMarketplaceCourseAccess(resource.data.courseId)))
-            || (resource.data.keys().hasAny(['programmeId'])
-              && resource.data.programmeId != null
-              && hasProgrammeAssignment(resource.data.programmeId))
-          ))
+        || (resource.data.keys().hasAny(['createdBy']) && request.auth.token.email_verified == true
+          && resource.data.createdBy == request.auth.token.email)
       );
       allow create: if isTutorOrAdmin()
         && request.resource.data.ownerUserId == request.auth.uid
@@ -998,56 +976,37 @@ service cloud.firestore {
       // Existing legacy drafts can be migrated by their original authenticated
       // tutor. An update must atomically stamp the canonical UID ownership
       // fields; deletion is allowed only to that same verified email owner.
-      allow update: if canManageRecord(resource.data)
+      allow update: if isTutorOrAdmin() && (canManageRecord(resource.data)
         || (signedIn()
           && resource.data.keys().hasAny(['createdBy'])
-          && request.auth.token.email != null
+          && request.auth.token.email_verified == true
           && resource.data.createdBy == request.auth.token.email
           && request.resource.data.ownerUserId == request.auth.uid
           && request.resource.data.createdByUid == request.auth.uid
           && request.resource.data.createdBy == request.auth.uid
-          && request.auth.uid in request.resource.data.assignedTutorIds);
-      allow delete: if canManageRecord(resource.data)
+          && request.auth.uid in request.resource.data.assignedTutorIds));
+      allow delete: if isTutorOrAdmin() && (canManageRecord(resource.data)
         || (signedIn()
           && resource.data.keys().hasAny(['createdBy'])
-          && request.auth.token.email != null
-          && resource.data.createdBy == request.auth.token.email);
+          && request.auth.token.email_verified == true
+          && resource.data.createdBy == request.auth.token.email));
     }
 
+    match /formalExaminationSessions/{sessionId} {
+      allow read, write: if false;
+    }
+    match /examinationDeliveryModes/{examId} {
+      allow read, write: if false;
+    }
     match /examinationSubmissions/{documentId} {
-      allow read: if signedIn() && (
-        resource.data.studentId == request.auth.uid
-        || resource.data.ownerUserId == request.auth.uid
-        || (isAdmin() && sameInstitution(resource.data))
+      allow read: if isTutorOrAdmin() && (
+        resource.data.ownerUserId == request.auth.uid || (isAdmin() && sameInstitution(resource.data))
       );
-      allow create: if signedIn()
-        && (hasRole('student') || hasCanonicalStudent())
-        && request.resource.data.studentId == request.auth.uid
-        && request.resource.data.status == 'submitted'
-        && request.resource.data.keys().hasAll(['examinationId', 'courseUnitId', 'ownerUserId', 'answerText'])
-        && get(/databases/$(database)/documents/examinations/$(request.resource.data.examinationId)).data.status == 'published'
-        && get(/databases/$(database)/documents/examinations/$(request.resource.data.examinationId)).data.courseUnitId == request.resource.data.courseUnitId
-        && (
-          hasCourseUnitAssignment(request.resource.data.courseUnitId)
-          || hasMarketplaceCourseAccess(request.resource.data.courseUnitId)
-          || (
-            get(/databases/$(database)/documents/examinations/$(request.resource.data.examinationId)).data.keys().hasAny(['programmeId'])
-            && hasProgrammeAssignment(
-              get(/databases/$(database)/documents/examinations/$(request.resource.data.examinationId)).data.programmeId
-            )
-          )
-        );
-      allow update: if isTutorOrAdmin()
-        && resource.data.ownerUserId == request.auth.uid
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['score', 'totalMarks', 'percentage', 'tutorFeedback', 'status', 'markedAt', 'markedByUid', 'aiSuggestedScore', 'aiSuggestedFeedback', 'aiMarkedAt', 'released', 'releasedAt']);
-      allow delete: if false;
+      allow create, update, delete: if false;
     }
-
     match /examinationMarkingReviews/{documentId} {
-      allow read: if isTutorOrAdmin() && (resource.data.ownerUserId == request.auth.uid || isAdmin());
-      allow create: if isTutorOrAdmin() && request.resource.data.ownerUserId == request.auth.uid;
-      allow update: if isTutorOrAdmin() && resource.data.ownerUserId == request.auth.uid;
-      allow delete: if false;
+      allow read: if isTutorOrAdmin() && resource.data.ownerUserId == request.auth.uid;
+      allow create, update, delete: if false;
     }
 
     match /osceStations/{documentId} {

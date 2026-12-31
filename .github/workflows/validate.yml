@@ -55,4 +55,4 @@ jobs:
       - run: npm ci
       - run: npm ci --prefix functions
       - run: npm --prefix functions run build
-      - run: npx --yes firebase-tools@15.37.0 emulators:exec --only auth,firestore --project demo-medical-elites-integrity "node scripts/test-academic-integrity-emulator.mjs"
+      - run: npx --yes firebase-tools@15.37.0 emulators:exec --only auth,firestore,storage --project demo-medical-elites-integrity "node scripts/test-academic-integrity-emulator.mjs && node scripts/test-formal-examination-storage-emulator.mjs"

@@ -98,12 +98,21 @@ service firebase.storage {
         && resource.metadata.uploaderUid == userId;
     }
 
+    function isPrivateExamination(folder) {
+      return folder == 'examination-private'
+        || (resource != null && resource.metadata != null
+          && resource.metadata.keys().hasAny(['resourceType'])
+          && resource.metadata.resourceType in ['examination-paper', 'examination-marking-guide']);
+    }
+
     match /tenants/{tenantId}/{allPaths=**} {
       allow read, write: if false;
     }
 
     match /tenants/{tenantId}/uploads/{uploaderUid}/{folder}/{fileName} {
-      allow read: if belongsToTenant(tenantId);
+      allow read: if belongsToTenant(tenantId)
+        && (!isPrivateExamination(folder)
+          || (isTutorOrAdmin() && (request.auth.uid == uploaderUid || isAdmin())));
 
       allow create: if belongsToTenant(tenantId)
         && request.auth.uid == uploaderUid
@@ -128,7 +137,9 @@ service firebase.storage {
 
     match /users/{userId}/uploads/{folder}/{fileName} {
       allow read: if signedIn()
-        && (request.auth.uid == userId || isTutorOrAdmin());
+        && (isPrivateExamination(folder)
+          ? (isTutorOrAdmin() && request.auth.uid == userId)
+          : (request.auth.uid == userId || isTutorOrAdmin()));
 
       allow create: if signedIn()
         && request.auth.uid == userId
@@ -165,6 +176,7 @@ service firebase.storage {
 
     match /{folder}/{fileName} {
       allow read: if signedIn()
+        && !isPrivateExamination(folder)
         && folder in [
           'images',
           'pdfs',
