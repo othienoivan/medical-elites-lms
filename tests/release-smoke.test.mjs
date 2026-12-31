@@ -21,6 +21,6 @@ test("notification recipients cannot delete notifications", async () => {
 test("Firebase hosting uses immutable assets and uncached HTML", async () => {
   const firebase = JSON.parse(await readFile("firebase.json", "utf8"));
   const headers = firebase.hosting.headers;
-  assert.ok(headers.some(item => item.source.includes("js|css") && item.headers.some(h => h.value.includes("immutable"))));
-  assert.ok(headers.some(item => item.source === "/index.html" && item.headers.some(h => h.value === "no-cache")));
+  assert.ok(headers.some(item => item.source === "/assets/**/*.@(js|css)" && item.headers.some(h => h.value.includes("immutable"))));
+  assert.ok(headers.some(item => item.source === "!/assets/**" && item.headers.some(h => h.value === "no-cache")));
 });

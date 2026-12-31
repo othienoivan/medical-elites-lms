@@ -12,7 +12,7 @@ import { logoutUser, registerUser } from "../firebase/auth";
 import { createUserProfile } from "../firebase/firestore";
 import { claimRegistrationLink } from "../firebase/registrationLinks";
 import { bootstrapTenantWorkspace } from "../firebase/tenants";
-import { safeInternalRedirect } from "../utils/safeRedirect";
+import { safeInternalRedirect, safeStoredRedirect } from "../utils/safeRedirect";
 
 type RegistrationRole = "student" | "tutor" | "admin";
 
@@ -33,10 +33,7 @@ export default function RegisterPage() {
   const initialRole = isRegistrationRole(query.get("role")) ? query.get("role") as RegistrationRole : "student";
   const joinCode = query.get("join") || "";
   const queryReturnPath = safeInternalRedirect(query.get("redirect"), "");
-  const returnPath = safeInternalRedirect(
-    queryReturnPath || sessionStorage.getItem("redirectAfterLogin"),
-    "",
-  );
+  const returnPath = queryReturnPath || safeStoredRedirect(sessionStorage.getItem("redirectAfterLogin"), "");
 
   const [selectedRole, setSelectedRole] = useState<RegistrationRole>(initialRole);
   const [fullName, setFullName] = useState("");

@@ -1,0 +1,41 @@
+{
+  "project": "medical-elites-lms-staging",
+  "functions": [
+    "getStudentExaminationCatalogue",
+    "getStudentFormalExamination",
+    "getStudentFormalExaminationResults",
+    "startFormalExamination",
+    "saveFormalExaminationAnswers",
+    "submitFormalExamination",
+    "finalizeExpiredFormalExaminations",
+    "reviewFormalExamination",
+    "reviewExaminationOwnership",
+    "getStudentQuizCatalogue",
+    "getStudentAssessmentPackage",
+    "getStudentAssessmentAttemptReview",
+    "getStudentQuizAttemptUsage",
+    "submitQuizAttempt",
+    "saveTimedAssessmentAnswers",
+    "finalizeExpiredAssessmentSessions",
+    "getTutorAssessmentAttempt",
+    "saveTutorAssessmentMarking",
+    "createTutorContentShareLink",
+    "getTutorContentShareLink",
+    "captureTutorLeadAndOpenContent",
+    "submitTutorSharedContentAttempt",
+    "getTutorSharedContentResult",
+    "markTutorSharedContentAttempt",
+    "releaseTutorSharedContentAttempt"
+  ],
+  "schedules": [
+    "finalizeExpiredFormalExaminations",
+    "finalizeExpiredAssessmentSessions"
+  ],
+  "globalSecretDeclarations": [
+    "DAILY_API_KEY",
+    "FLUTTERWAVE_MONTHLY_PLAN_ID",
+    "FLUTTERWAVE_SECRET_KEY",
+    "FLUTTERWAVE_WEBHOOK_SECRET",
+    "OPENAI_API_KEY"
+  ]
+}

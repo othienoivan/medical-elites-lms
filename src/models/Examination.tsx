@@ -82,6 +82,7 @@ export interface Examination {
   createdByUid?: string;
   assignedTutorIds?: string[];
   institutionId?: string;
+  tenantId?: string;
   createdAt?: Date;
   updatedAt?: Date;
 }
