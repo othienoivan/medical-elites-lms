@@ -134,3 +134,8 @@ export async function getTutorRegistrationLinkStudents(): Promise<TutorRegistrat
   const result = await callable({});
   return result.data.students ?? [];
 }
+
+export async function reviewRegistrationLinkClaim(code: string, studentUid: string, decision: "approved" | "rejected"): Promise<void> {
+  const callable = httpsCallable<{ code: string; studentUid: string; decision: "approved" | "rejected" }, unknown>(functions, "reviewRegistrationLinkClaim");
+  await callable({ code, studentUid, decision });
+}

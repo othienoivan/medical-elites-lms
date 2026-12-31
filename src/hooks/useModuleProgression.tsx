@@ -48,7 +48,7 @@ export default function useModuleProgression(modules: Module[], courseUnitId?: s
           const quizId = String(data.quizId || "");
           const quiz = quizzes.find((candidate) => candidate.id === quizId);
           const requiredPassMark = Number(quiz?.passMark ?? 50);
-          return Number(data.finalPercentage ?? data.percentage ?? 0) >= requiredPassMark;
+          return data.markingPending !== true && Number(data.finalPercentage ?? data.percentage ?? 0) >= requiredPassMark;
         }).map((item) => String(item.data().quizId || "")).filter(Boolean)));
       }
 

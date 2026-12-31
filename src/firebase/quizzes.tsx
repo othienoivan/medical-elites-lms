@@ -141,28 +141,9 @@ export async function getQuizzes(scope: AccessScope): Promise<Quiz[]> {
   });
 
   if (access.role === "student") {
-    const assignedIds = [...new Set(access.assignedCourseUnitIds ?? [])];
-    if (assignedIds.length === 0) return [];
-
-    const chunks: string[][] = [];
-    for (let index = 0; index < assignedIds.length; index += 10) {
-      chunks.push(assignedIds.slice(index, index + 10));
-    }
-
-    const results = await Promise.all(
-      chunks.map((ids) =>
-        getDocs(
-          query(
-            collection(db, COLLECTION),
-            where("courseUnitId", "in", ids),
-            where("status", "==", "published")
-          )
-        )
-      )
-    );
-
-    return [...new Map(results.flatMap((snapshot) => snapshot.docs.map(toQuiz)).map((quiz) => [quiz.id, quiz])).values()]
-      .sort((a, b) => a.title.localeCompare(b.title));
+    const callable = httpsCallable<Record<string, never>, { quizzes: Quiz[] }>(functions, "getStudentQuizCatalogue");
+    const result = await callable({});
+    return result.data.quizzes.sort((a, b) => a.title.localeCompare(b.title));
   }
 
   const queries = [

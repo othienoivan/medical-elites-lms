@@ -10,10 +10,9 @@ test("tutor-created registration links retain tutor ownership and selected insti
   assert.match(registrationLinks, /ownerRole: profile\.role/);
   assert.match(registrationLinks, /tutorId: profile\.role === "tutor" \? profile\.uid : input\.tutorId/);
   assert.match(registrationLinks, /institutionId: input\.institutionId \|\| \(profile\.role === "admin" \? profile\.institutionId : undefined\)/);
-  assert.match(functions, /if \(!tutorOwned && linkInstitutionId\)/);
-  assert.match(functions, /const tutorOwned = ownerRole === "tutor"/);
-  assert.match(functions, /institutionId: linkInstitutionId \|\| null/);
-  assert.match(functions, /ownerUserId: tutorOwned \? owningTutorId/);
+  assert.match(functions, /registrationOwner\(linkData, creator\.data/);
+  assert.match(functions, /const studentPayload = preserveCanonical\(studentData/);
+  assert.match(functions, /const userPayload = preserveCanonical\(userData/);
 });
 
 test("registration-link claims are processed by trusted backend", () => {
@@ -23,11 +22,13 @@ test("registration-link claims are processed by trusted backend", () => {
   assert.match(functions, /tutor_\$\{owningTutorId\}/);
 });
 
-test("tutors can trace and repair learners who joined their registration links", () => {
+test("tutors can trace learners without silently repairing or transferring ownership", () => {
   assert.match(registrationLinks, /getTutorRegistrationLinkStudents/);
   assert.match(registrationPage, /Registered learners/);
   assert.match(functions, /export const getTutorRegistrationLinkStudents/);
-  assert.match(functions, /Repair ownership fields only/);
+  const directory = functions.slice(functions.indexOf("export const getTutorRegistrationLinkStudents"), functions.indexOf("export const getPublishedModuleLessonsV2"));
+  assert.match(directory, /Read only: a directory lookup/);
+  assert.doesNotMatch(directory, /\.ref\.set\(|\.ref\.update\(|\b(?:batch|transaction)\.set\(|\.commit\(/);
   assert.match(functions, /where\("createdByUid", "==", uid\)/);
   assert.match(functions, /const link = linkByCode\.get\(code\);\s*if \(!link\) continue/);
 });

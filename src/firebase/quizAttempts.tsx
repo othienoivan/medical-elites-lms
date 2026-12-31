@@ -37,8 +37,9 @@ type AiMarkedAttemptResult = {
   needsTutorReview?: boolean;
 };
 
-type SubmitQuizAttemptResponse = QuizAttemptUsage & {
+export type SubmitQuizAttemptResponse = QuizAttemptUsage & {
   attemptId: string;
+  result: { score: number; totalMarks: number; percentage: number; passed: boolean; needsTutorReview: boolean; feedbackAvailable: boolean; answers: import("../models/QuizAttempt").QuizAnswer[] };
   aiMarking?: AiMarkedAttemptResult;
 };
 
@@ -47,9 +48,9 @@ type SubmitQuizAttemptResponse = QuizAttemptUsage & {
  * enforces the tutor-defined attempt limit atomically before writing.
  */
 export async function createQuizAttempt(
-  attempt: QuizAttempt
+  attempt: QuizAttempt & { accessPassword?: string }
 ): Promise<SubmitQuizAttemptResponse> {
-  const callable = httpsCallable<QuizAttempt, SubmitQuizAttemptResponse>(
+  const callable = httpsCallable<QuizAttempt & { accessPassword?: string }, SubmitQuizAttemptResponse>(
     functions,
     "submitQuizAttempt",
   );

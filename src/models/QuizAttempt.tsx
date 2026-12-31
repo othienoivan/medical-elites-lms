@@ -85,6 +85,7 @@ export interface QuizAttempt {
 
   passed: boolean;
   completed: boolean;
+  markingPending?: boolean;
   attemptNumber?: number;
   maximumAttempts?: number;
 

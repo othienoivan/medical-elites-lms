@@ -310,7 +310,9 @@ service cloud.firestore {
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.requestedRole in ['student', 'tutor']
         && request.resource.data.role == request.resource.data.requestedRole
-        && request.resource.data.isActive == true;
+        && request.resource.data.isActive == true
+        && request.resource.data.keys().hasOnly(['uid', 'fullName', 'email', 'role', 'requestedRole', 'profilePhoto', 'enrolledCourses', 'isActive', 'onboardingSource', 'registrationLinkId', 'workspaceMode', 'createdAt', 'updatedAt'])
+        && request.resource.data.enrolledCourses == [];
 
       allow read: if signedIn() && (
         request.auth.uid == userId
@@ -370,6 +372,10 @@ service cloud.firestore {
       // Tutors may add manual marking and release metadata, but cannot alter
       // the learner identity, submitted answers, score or attempt sequence.
       allow update: if isTutorOrAdmin()
+        && ((isAdmin() && sameInstitution(resource.data)) || (hasRole('tutor') && (
+          (resource.data.keys().hasAny(['tutorUid']) && resource.data.tutorUid == request.auth.uid)
+          || ownsRecord(resource.data)
+        )))
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
           'manualMarks',
           'manualScore',
@@ -407,28 +413,6 @@ service cloud.firestore {
     }
 
     match /students/{studentId} {
-      function isRegistrationLinkStudentWrite() {
-        return hasRole('student')
-          && studentId == request.auth.uid
-          && request.resource.data.authUid == request.auth.uid
-          && request.resource.data.keys().hasAny(['registrationLinkId'])
-          && request.resource.data.registrationLinkId is string
-          && existsAfter(
-            /databases/$(database)/documents/registrationLinkEnrollments/$(request.resource.data.registrationLinkId + '_' + request.auth.uid)
-          )
-          && getAfter(
-            /databases/$(database)/documents/registrationLinkEnrollments/$(request.resource.data.registrationLinkId + '_' + request.auth.uid)
-          ).data.studentAuthUid == request.auth.uid
-          && getAfter(
-            /databases/$(database)/documents/registrationLinkEnrollments/$(request.resource.data.registrationLinkId + '_' + request.auth.uid)
-          ).data.registrationLinkCode == request.resource.data.registrationLinkId
-          && request.resource.data.assignedTutorIds.hasAny([
-            getAfter(
-              /databases/$(database)/documents/registrationLinkEnrollments/$(request.resource.data.registrationLinkId + '_' + request.auth.uid)
-            ).data.tutorId
-          ]);
-      }
-
       allow read: if signedIn() && (
         // Permit an authenticated learner to read their canonical document path
         // even before the document exists. Registration-link claiming performs
@@ -445,12 +429,12 @@ service cloud.firestore {
         isTutorOrAdmin()
         && request.resource.data.createdByUid == request.auth.uid
         && (request.resource.data.institutionId == currentInstitutionId() || currentInstitutionId() == null)
-      ) || isRegistrationLinkStudentWrite();
+      );
 
       allow delete: if isAdmin() && sameInstitution(resource.data)
         || (hasRole('tutor') && resource.data.createdByUid == request.auth.uid && resource.data.registeredByRole == 'tutor');
 
-      allow update: if canManageRecord(resource.data) || isRegistrationLinkStudentWrite() || (
+      allow update: if (isTutorOrAdmin() && canManageRecord(resource.data)) || (
         signedIn()
         && ownsByEmail(resource.data)
         && (!('authUid' in resource.data) || resource.data.authUid == request.auth.uid)
@@ -699,28 +683,6 @@ service cloud.firestore {
     }
 
     match /registrationLinks/{linkCode} {
-      function studentClaimEnrollmentId() {
-        return linkCode + '_' + request.auth.uid;
-      }
-
-      function isValidStudentClaimIncrement() {
-        return hasRole('student')
-          && resource.data.keys().hasAny(['registrationCount'])
-          && request.resource.data.registrationCount == resource.data.registrationCount + 1
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-            'registrationCount', 'updatedAt'
-          ])
-          && existsAfter(
-            /databases/$(database)/documents/registrationLinkEnrollments/$(studentClaimEnrollmentId())
-          )
-          && getAfter(
-            /databases/$(database)/documents/registrationLinkEnrollments/$(studentClaimEnrollmentId())
-          ).data.studentAuthUid == request.auth.uid
-          && getAfter(
-            /databases/$(database)/documents/registrationLinkEnrollments/$(studentClaimEnrollmentId())
-          ).data.registrationLinkCode == linkCode;
-      }
-
       allow read: if signedIn() && (
           (resource.data.keys().hasAny(['createdByUid']) && resource.data.createdByUid == request.auth.uid)
           || isAdmin()
@@ -728,12 +690,15 @@ service cloud.firestore {
       allow create: if isTutorOrAdmin()
         && request.resource.data.createdByUid == request.auth.uid
         && request.resource.data.code == linkCode
-        && request.resource.data.status == 'active';
-      allow update: if signedIn() && (
+        && request.resource.data.status == 'active'
+        && request.resource.data.registrationCount == 0
+        && ((hasRole('tutor') && request.resource.data.ownerRole == 'tutor' && request.resource.data.tutorId == request.auth.uid)
+          || (isAdmin() && request.resource.data.ownerRole == 'admin' && sameInstitution(request.resource.data)));
+      allow update: if isTutorOrAdmin() && (
         (resource.data.keys().hasAny(['createdByUid']) && resource.data.createdByUid == request.auth.uid)
         || (isAdmin() && sameInstitution(resource.data))
-        || isValidStudentClaimIncrement()
-      );
+      ) && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && request.resource.data.status in ['active', 'disabled'];
       allow delete: if false;
     }
 
@@ -760,16 +725,8 @@ service cloud.firestore {
           && resource.data.studentAuthUid == request.auth.uid;
       }
 
-      function requestedEnrollmentBelongsToCurrentStudent() {
-        return hasRole('student')
-          && enrollmentId == request.resource.data.registrationLinkCode + '_' + request.auth.uid
-          && request.resource.data.studentAuthUid == request.auth.uid;
-      }
-
-      allow create: if requestedEnrollmentBelongsToCurrentStudent()
-        && request.resource.data.registrationLinkCode is string
-        && exists(/databases/$(database)/documents/registrationLinks/$(request.resource.data.registrationLinkCode))
-        && get(/databases/$(database)/documents/registrationLinks/$(request.resource.data.registrationLinkCode)).data.status == 'active';
+      // Claims and approval decisions are created only by trusted callables.
+      allow create, update, delete: if false;
 
       // The claim transaction performs a get before creating the deterministic
       // {linkCode}_{studentUid} document. Permit only that student's exact ID.
@@ -786,11 +743,6 @@ service cloud.firestore {
         || (isAdmin() && sameInstitution(resource.data))
       );
 
-      allow update: if signedIn() && (
-        (resource.data.keys().hasAny(['tutorId']) && resource.data.tutorId == request.auth.uid)
-        || (isAdmin() && sameInstitution(resource.data))
-      );
-      allow delete: if false;
     }
 
     match /auditLogs/{logId} {
@@ -971,7 +923,8 @@ service cloud.firestore {
     }
 
     match /questions/{documentId} {
-      allow read: if signedIn() && (
+      // Question-bank records contain private marking keys.
+      allow read: if isTutorOrAdmin() && (
         ownsRecord(resource.data)
         || assignedTutor(resource.data)
         || (isAdmin() && sameInstitution(resource.data))
@@ -987,18 +940,11 @@ service cloud.firestore {
     }
 
     match /quizzes/{documentId} {
-      allow read: if signedIn() && (
+      // Learners receive an allowlisted package/catalogue through trusted callables.
+      allow read: if isTutorOrAdmin() && (
         ownsRecord(resource.data)
         || assignedTutor(resource.data)
         || (isAdmin() && sameInstitution(resource.data))
-        || (
-          hasRole('student')
-          && resource.data.keys().hasAny(['status'])
-          && resource.data.status == 'published'
-          && resource.data.keys().hasAny(['courseUnitId'])
-          && resource.data.courseUnitId != null
-          && hasCourseUnitAssignment(resource.data.courseUnitId)
-        )
       );
       allow create: if isTutorOrAdmin()
         && request.resource.data.ownerUserId == request.auth.uid
