@@ -1,8 +1,8 @@
-const CACHE = "medical-elites-v3-route-recovery-20261014-brand-20261231-student-v2-tutor-v3-admin-v4-market-v5-payment-choice-v6-founder-v7";
+const CACHE = "medical-elites-v3-route-recovery-20261014-brand-20261231-student-v2-tutor-v3-admin-v4-market-v5-payment-choice-v6-founder-v7-exam-v8";
 const SHELL = ["/", "/index.html", "/manifest.webmanifest", "/favicon.svg", "/brand/medical-elites-emblem.svg", "/brand/icon-192.png", "/brand/icon-512.png", "/brand/icon-maskable-512.png", "/brand/apple-touch-icon.png"];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL.map(path => new Request(path, { cache: "reload" })))));
   self.skipWaiting();
 });
 
@@ -42,7 +42,8 @@ self.addEventListener("fetch", (event) => {
   if (!isCacheableSameOriginRequest(request)) return;
 
   event.respondWith(
-    fetch(request)
+    // Revalidate even if an older release left a fresh HTTP cache entry on this route.
+    fetch(request, request.mode === "navigate" ? { cache: "no-cache" } : undefined)
       .then((response) => {
         if (response.ok && isCacheableSameOriginRequest(request)) {
           const copy = response.clone();
