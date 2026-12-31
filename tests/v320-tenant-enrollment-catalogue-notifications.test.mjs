@@ -31,7 +31,12 @@ test("public catalogue uses second generation server resolver", async () => {
 
 test("publishing a lesson notifies active learners", async () => {
   const functions = await read("functions/src/index.ts");
-  assert.match(functions, /notifyStudentsWhenLessonPublished = onDocumentUpdated/);
-  assert.match(functions, /lesson-published:/);
-  assert.match(functions, /type: "academic"/);
+  assert.match(functions, /notifyStudentsWhenLessonPublished = onDocumentWritten\([\s\S]*?document: "lessons\/\{recordId\}"[\s\S]*?kind: "lesson"/);
+  const delivery = functions.slice(functions.indexOf('async function deliverAcademicPublication'), functions.indexOf('export const notifyStudentsWhenLessonPublished'));
+  assert.match(delivery, /if \(!isPublished\) return/);
+  assert.match(delivery, /collectSubscribedLearnerUids\(courseId, programmeId\)/);
+  assert.match(delivery, /learnerAllowsInAppNotification\(uid, notificationType\)/);
+  assert.match(delivery, /kind === "lesson" \? "academic" : "assessment"/);
+  assert.match(delivery, /eventKey: `\$\{kind\}-published:\$\{recordId\}`/);
+  assert.match(delivery, /if \(priorDelivery\.exists\) return/);
 });

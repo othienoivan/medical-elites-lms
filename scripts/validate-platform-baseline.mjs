@@ -46,10 +46,13 @@ const requiredStorageFragments = [
   "match /tenants/{tenantId}/{allPaths=**}",
   "match /users/{userId}/{allPaths=**}",
   "allow read, write: if false;",
-  "firestore.get(/databases/(default)/documents/users/$(request.auth.uid))",
 ];
 for (const fragment of requiredStorageFragments) {
   if (!storageRules.includes(fragment)) failures.push(`Storage rules missing required control: ${fragment}`);
+}
+
+if (!/firestore\.get\(\s*\/databases\/\(default\)\/documents\/users\/\$\(request\.auth\.uid\)\s*\)/.test(storageRules)) {
+  failures.push('Storage rules must resolve the signed-in user profile from Firestore');
 }
 
 const gitignore = await readFile('.gitignore', 'utf8');

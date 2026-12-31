@@ -17,10 +17,19 @@ test('new uploads use tenant or user owned namespaces', () => {
   assert.doesNotMatch(service, /const filePath = `\$\{folder\}\/\$\{safeFileName\}`/);
 });
 
-test('uploads carry ownership metadata and enforce client limits', () => {
+test('uploads carry ownership metadata and reserve quota before uploading', () => {
   assert.match(service, /customMetadata/);
   assert.match(service, /uploaderUid/);
-  assert.match(service, /MAX_UPLOAD_BYTES/);
+  const upload = service.slice(service.indexOf('export async function uploadFileToStorage'));
+  assert.match(upload, /validateUpload\(/);
+  assert.match(upload, /await reserveStorageUploadCallable\([\s\S]*?uploadBytesResumable\(/);
+  assert.match(upload, /buildUploadMetadata\([\s\S]*?storageReservationId: reservation\.reservationId/);
+  assert.match(upload, /cancelReservation\(\s*reservation\.reservationId/);
+  const backend = fs.readFileSync('functions/src/index.ts', 'utf8');
+  const reserve = backend.slice(backend.indexOf('export const reserveStorageUpload ='), backend.indexOf('export const cancelStorageUploadReservation ='));
+  assert.match(reserve, /usedBytes \+ reservedBytes \+ fileSize/);
+  assert.match(reserve, /projectedBytes > quotaBytes/);
+  assert.match(reserve, /db\.runTransaction/);
   assert.match(service, /inferContentType/);
 });
 
