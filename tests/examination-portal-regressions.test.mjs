@@ -60,3 +60,18 @@ test('paper and guide downloads prefer private paths even when no legacy URL rem
   assert.match(privateBranch, /await getBlob\(ref\(storage/);
   assert.doesNotMatch(privateBranch, /getDownloadURL|window.open/);
 });
+
+test('legacy exam destinations are ignored on login and registration, explicit deep links still work', async () => {
+  const { safeStoredRedirect, safeInternalRedirect } = await import('../src/utils/safeRedirect.ts');
+  for (const link of ['/examinations', '/examinations/paper', '/tutor/exams/secret/builder', '/tutor/exam-submissions?course=a']) {
+    assert.equal(safeStoredRedirect(link, '/dashboard'), '/dashboard');
+    assert.equal(safeStoredRedirect(link, ''), '');
+    assert.equal(safeInternalRedirect(link, '/dashboard'), link);
+  }
+  for (const link of ['/seminar?join=abc', '/open-live/test', '/tutor/questions/new']) {
+    assert.equal(safeStoredRedirect(link, '/dashboard'), link);
+  }
+  for (const link of [null, '', '//invalid.example', 'https://invalid.example']) {
+    assert.equal(safeStoredRedirect(link, '/dashboard'), '/dashboard');
+  }
+});

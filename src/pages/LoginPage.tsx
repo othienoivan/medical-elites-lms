@@ -11,7 +11,7 @@ import { loginUser, logoutUser, resetPassword } from "../firebase/auth";
 import useAuth from "../hooks/useAuth";
 import type { UserRole } from "../models/User";
 import { getFirebaseErrorMessage } from "../utils/firebaseErrorMessage";
-import { safeInternalRedirect } from "../utils/safeRedirect";
+import { safeInternalRedirect, safeStoredRedirect } from "../utils/safeRedirect";
 
 type PortalRole = UserRole;
 
@@ -79,7 +79,7 @@ export default function LoginPage() {
           : userProfile.role === "admin"
             ? "/admin"
             : "/tutor";
-      const storedDestination = safeInternalRedirect(
+      const storedDestination = safeStoredRedirect(
         sessionStorage.getItem("redirectAfterLogin"),
         roleDestination,
       );
