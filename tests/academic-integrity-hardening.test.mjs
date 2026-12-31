@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { stripTypeScriptTypes } from 'node:module';
 import * as grading from '../functions/src/quizIntegrity.ts';
 import * as policy from '../functions/src/registrationPolicy.ts';
+import * as sessions from '../functions/src/assessmentSessionPolicy.ts';
 const {gradeQuiz,studentQuizProjection,studentQuestionProjection,enrollmentGrantsAccess}=grading;
 const source=fs.readFileSync('functions/src/index.ts','utf8');
 const rules=fs.readFileSync('firestore.rules','utf8');
@@ -113,13 +114,14 @@ test('question-bank scope requires shared owner or same explicit institution and
 });
 
 const submitSource=stripTypeScriptTypes(source.slice(source.indexOf('export const submitQuizAttempt ='),source.indexOf('/** Return authoritative lesson'))).replace('export const submitQuizAttempt','globalThis.submitQuizAttempt');
-function submitHarness({enrolled=true,requiresPassword=false}={}) {
+function submitHarness({enrolled=true,requiresPassword=false,timed=false,deadline=Date.now()+60000}={}) {
  const rows=new Map(Object.entries({
   'users/student':{role:'student',fullName:'Learner',isActive:true},
-  'quizzes/quiz':{status:'published',courseUnitId:'course',ownerUserId:'tutor',passMark:50,attemptsAllowed:1,requiresPassword,accessPassword:'expected',questions:[{questionId:'q1',marks:2},{questionId:'q2',marks:3}]},
+  'quizzes/quiz':{status:'published',courseUnitId:'course',ownerUserId:'tutor',passMark:50,attemptsAllowed:1,requiresPassword,timeLimitMinutes:timed?1:0,accessPassword:'expected',questions:[{questionId:'q1',marks:2},{questionId:'q2',marks:3}]},
   'questions/q1':{ownerUserId:'tutor',courseUnitId:'course',type:'mcq',correctAnswer:'A'},
   'questions/q2':{ownerUserId:'tutor',courseUnitId:'course',type:'true-false',correctAnswer:'True'},
  }));
+ if(timed) rows.set('assessmentSessions/session',{studentId:'student',quizId:'quiz',sessionId:'session-1',status:'active',startedAtMs:deadline-60000,deadlineMs:deadline,questionIds:['q1','q2'],answers:[{questionId:'q1',textAnswer:'A'}]});
  const writes=[];
  const ref=path=>({path,id:path.split('/').at(-1),get:async()=>snap(path)});
  const snap=path=>({id:ref(path).id,ref:ref(path),exists:rows.has(path),data:()=>rows.get(path),get:key=>rows.get(path)?.[key]});
@@ -128,7 +130,7 @@ function submitHarness({enrolled=true,requiresPassword=false}={}) {
   const pending=[];const transaction={get:async r=>{if(pending.length)throw Error('read after write');return r.filters?{docs:[...rows.keys()].filter(path=>path.startsWith(r.name+'/')&&r.filters.every(([k,v])=>rows.get(path)?.[k]===v)).map(snap)}:snap(r.path)},set:(r,data)=>pending.push([r.path,data])};
   const result=await fn(transaction);for(const [path,data]of pending){rows.set(path,{...rows.get(path),...data});writes.push(path);}return result;
  }};
- const ctx=vm.createContext({db,HttpsError,onCall:(_,fn)=>fn,FieldValue:{serverTimestamp:()=>123,arrayUnion:(...items)=>items},randomUUID:()=>'attempt',asText:(v,max)=>typeof v==='string'?v.trim().slice(0,max):'',financeText:(v,max)=>typeof v==='string'?v.trim().slice(0,max):'',consumeRateLimit:async()=>{},finiteNumber:(v,fallback=0)=>Number.isFinite(Number(v))?Number(v):fallback,callableDate:()=>new Date(0),quizAttemptGrantRef:()=>ref('grants/quiz'),quizCourseId:async()=> 'course',learnerCourseIds:async()=>new Set(enrolled?['course']:[]),requireQuizOpen:(q,p)=>{if(q.requiresPassword&&p!==q.accessPassword)throw new HttpsError('permission-denied','Incorrect password');},...grading});
+ const ctx=vm.createContext({db,HttpsError,onCall:(_,fn)=>fn,FieldValue:{serverTimestamp:()=>123,arrayUnion:(...items)=>items,delete:()=>null},randomUUID:()=>'attempt',asText:(v,max)=>typeof v==='string'?v.trim().slice(0,max):'',financeText:(v,max)=>typeof v==='string'?v.trim().slice(0,max):'',consumeRateLimit:async()=>{},finiteNumber:(v,fallback=0)=>Number.isFinite(Number(v))?Number(v):fallback,callableDate:()=>new Date(0),quizAttemptGrantRef:()=>ref('grants/quiz'),quizCourseId:async()=> 'course',learnerCourseIds:async()=>new Set(enrolled?['course']:[]),requireQuizOpen:(q,p)=>{if(q.requiresPassword&&p!==q.accessPassword)throw new HttpsError('permission-denied','Incorrect password');},assessmentSessionRef:()=>ref('assessmentSessions/session'),...sessions,...grading});
  vm.runInContext(submitSource,ctx);
  return {rows,writes,submit:data=>ctx.submitQuizAttempt({auth:{uid:'student',token:{}},data:{quizId:'quiz',...data}})};
 }
@@ -145,4 +147,25 @@ test('submit handler rejects unauthorized enrollment/password before writing att
  await assert.rejects(denied.submit({answers:[]}),{code:'permission-denied'});assert.equal(denied.writes.length,0);
  const password=submitHarness({requiresPassword:true});
  await assert.rejects(password.submit({answers:[],accessPassword:'wrong'}),{code:'permission-denied'});assert.equal(password.writes.length,0);
+});
+
+test('timed submissions reject missing or forged session IDs and ignore answers received after deadline',async()=>{
+ const h=submitHarness({timed:true,deadline:Date.now()-1000});
+ await assert.rejects(h.submit({answers:[]}),{code:'failed-precondition'});
+ await assert.rejects(h.submit({sessionId:'forged',answers:[]}),{code:'failed-precondition'});
+ const result=await h.submit({sessionId:'session-1',startedAt:0,durationSeconds:99999,answers:[{questionId:'q2',textAnswer:'True'}]});
+ assert.equal(result.result.score,2);
+ assert.equal(h.rows.get('quizAttempts/attempt').durationSeconds,60);
+ assert.equal(h.rows.get('quizAttempts/attempt').autoSubmitted,true);
+ assert.equal(h.rows.get('assessmentSessions/session').status,'submitted');
+ const count=h.writes.length;
+ assert.equal((await h.submit({sessionId:'session-1',answers:[]})).attemptId,result.attemptId);
+ assert.equal(h.writes.length,count);
+});
+test('timed session before deadline accepts live response while keeping authoritative duration',async()=>{
+ const h=submitHarness({timed:true,deadline:Date.now()+50000});
+ const result=await h.submit({sessionId:'session-1',answers:[{questionId:'q2',textAnswer:'True'}]});
+ assert.equal(result.result.score,3);
+ assert.equal(h.rows.get('quizAttempts/attempt').autoSubmitted,false);
+ assert.ok(h.rows.get('quizAttempts/attempt').durationSeconds<60);
 });

@@ -48,9 +48,9 @@ export type SubmitQuizAttemptResponse = QuizAttemptUsage & {
  * enforces the tutor-defined attempt limit atomically before writing.
  */
 export async function createQuizAttempt(
-  attempt: QuizAttempt & { accessPassword?: string }
+  attempt: QuizAttempt & { accessPassword?: string; sessionId?: string }
 ): Promise<SubmitQuizAttemptResponse> {
-  const callable = httpsCallable<QuizAttempt & { accessPassword?: string }, SubmitQuizAttemptResponse>(
+  const callable = httpsCallable<QuizAttempt & { accessPassword?: string; sessionId?: string }, SubmitQuizAttemptResponse>(
     functions,
     "submitQuizAttempt",
   );

@@ -124,7 +124,7 @@ export default function AssessmentEntryPage() {
     }
 
     try {
-      if (quiz.requiresPassword) await getStudentAssessmentPackage(quiz.id, { accessPassword: password.trim() });
+      if (quiz.requiresPassword) await getStudentAssessmentPackage(quiz.id, { metadataOnly: true, validatePassword: true, accessPassword: password.trim() });
       navigate(`/assessments/quizzes/${quiz.id}/take`, { state: { accessPassword: password.trim() } });
     } catch (error) {
       setError(error instanceof Error ? error.message : "Unable to start assessment.");
