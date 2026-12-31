@@ -390,6 +390,10 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /assessmentSessions/{sessionId} {
+      allow read, write: if false;
+    }
+
     match /quizAttemptCounters/{counterId} {
       allow read, create, update, delete: if false;
     }

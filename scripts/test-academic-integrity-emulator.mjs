@@ -55,6 +55,54 @@ try {
  await allow("tutor disables owned registration link",()=>updateDoc(doc(owner.db,"registrationLinks/code"),{status:"disabled"}));
  await deny("tutor rewrites registration link ownership",()=>updateDoc(doc(owner.db,"registrationLinks/code"),{tutorId:other.uid}));
  console.log("17 emulator authorization checks passed.");
+ // Run real callable handlers against the emulator's transaction engine.
+ const handlers = require("../functions/lib/index.js");
+ const req = (uid,data) => ({auth:{uid,token:{}},data});
+ const quizId = "timed-quiz";
+ await admin.doc("quizzes/"+quizId).set({ownerUserId:owner.uid,courseUnitId:"course",institutionId:"school",status:"published",title:"Timed quiz",timeLimitMinutes:5,attemptsAllowed:1,requiresPassword:true,accessPassword:"test-pass",passMark:50,questions:[{questionId:"question",marks:1,order:1}]});
+ const pkg=(uid,data={})=>handlers.getStudentAssessmentPackage.run(req(uid,{quizId,accessPassword:"test-pass",...data}));
+ const submit=(data)=>handlers.submitQuizAttempt.run(req(student.uid,{quizId,...data}));
+ const save=(data)=>handlers.saveTimedAssessmentAnswers.run(req(student.uid,{quizId,...data}));
+ await assert.rejects(pkg(newcomer.uid),{code:"permission-denied"});
+ await assert.rejects(pkg(student.uid,{accessPassword:"bad"}),{code:"permission-denied"});
+ const metadata=await pkg(student.uid,{metadataOnly:true,validatePassword:true});
+ assert.equal(metadata.session,undefined);
+ assert.equal((await admin.collection("assessmentSessions").get()).size,0);
+ console.log("PASS: enrollment, password and metadata-only validation");
+ await assert.rejects(submit({answers:[]}),{code:"failed-precondition"});
+ const first=await pkg(student.uid);
+ const resumed=await pkg(student.uid);
+ assert.equal(first.session.sessionId,resumed.session.sessionId);
+ assert.equal(first.session.deadlineMs,resumed.session.deadlineMs);
+ assert.equal(first.questions[0].correctAnswer,undefined);
+ console.log("PASS: server opens one immutable session; reopen cannot reset deadline");
+ const session=first.session;
+ const sessions=await admin.collection("assessmentSessions").get();
+ assert.equal(sessions.size,1);
+ const sessionRef=sessions.docs[0].ref;
+ await deny("student cannot read server session",()=>getDoc(doc(student.db,sessionRef.path)));
+ await deny("student cannot extend server deadline directly",()=>updateDoc(doc(student.db,sessionRef.path),{deadlineMs:Date.now()+10000000}));
+ await assert.rejects(save({sessionId:"forged",answers:[]}),{code:"failed-precondition"});
+ await save({sessionId:session.sessionId,answers:[{questionId:"question",answer:"A"}]});
+ assert.equal((await pkg(student.uid)).session.answers[0].textAnswer,"A");
+ console.log("PASS: saved answers resume and forged session rejected");
+ // Simulate passing the deadline without waiting five minutes.
+ await sessionRef.update({startedAtMs:Date.now()-301000,deadlineMs:Date.now()-1000,finalizeAfter:Date.now()-1000});
+ await assert.rejects(save({sessionId:session.sessionId,answers:[{questionId:"question",answer:"B"}]}),{code:"failed-precondition"});
+ await handlers.finalizeExpiredAssessmentSessions.run({});
+ const finished=await submit({sessionId:session.sessionId,answers:[{questionId:"question",textAnswer:"B"}],durationSeconds:999999});
+ assert.equal(finished.result.score,1);
+ const stored=await admin.doc("quizAttempts/"+finished.attemptId).get();
+ assert.equal(stored.get("autoSubmitted"),true);
+ assert.equal(stored.get("durationSeconds"),300);
+ assert.equal((await admin.collection("quizAttempts").where("quizId","==",quizId).get()).size,1);
+ assert.equal((await sessionRef.get()).get("status"),"submitted");
+ await assert.rejects(pkg(student.uid),{code:"resource-exhausted"});
+ console.log("PASS: expired offline session automatically finalized, late answers ignored, retry idempotent and attempt limit enforced");
+ console.log("6 additional timed-session emulator check groups passed.");
+ await adminFirestore.getFirestore(adminApp.getApp()).terminate();
+ await adminApp.deleteApp(adminApp.getApp());
+
 } finally {
  for(const {app,auth,db} of clients){await signOut(auth);await terminate(db);await deleteApp(app);}
  await adminFirestore.getFirestore(server).terminate();await adminApp.deleteApp(server);

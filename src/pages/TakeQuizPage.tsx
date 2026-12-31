@@ -17,7 +17,7 @@ import {
   requestStudentQuizReattempt,
   saveQuizDraftAttempt,
 } from "../firebase/quizAttempts";
-import { getStudentAssessmentPackage } from "../firebase/studentAssessments";
+import { getStudentAssessmentPackage, saveTimedAssessmentAnswers, type TimedAssessmentSession } from "../firebase/studentAssessments";
 import { completeLessonLearning } from "../firebase/lessonProgress";
 import useAuth from "../hooks/useAuth";
 import type { Question } from "../models/Question";
@@ -50,7 +50,16 @@ export default function TakeQuizPage() {
   const [flaggedQuestions, setFlaggedQuestions] = useState<number[]>([]);
 
   const [secondsRemaining, setSecondsRemaining] = useState(0);
-  const [startedAt] = useState(new Date());
+  const [startedAt, setStartedAt] = useState(new Date());
+  const [session, setSession] = useState<TimedAssessmentSession | null>(null);
+  const deadlineClock = useRef(0);
+  const autoSubmitted = useRef(false);
+  const submitting = useRef(false);
+  const saveInFlight = useRef(false);
+  const latestAnswers = useRef<StudentAnswer[]>([]);
+  const answersEdited = useRef(false);
+  const [saveStatus, setSaveStatus] = useState("");
+  const [submissionError, setSubmissionError] = useState("");
 
   const [submitted, setSubmitted] = useState(false);
   const [reviewMode, setReviewMode] = useState(false);
@@ -83,13 +92,20 @@ export default function TakeQuizPage() {
           ? assessmentPackage.questions
           : [];
 
+        const timedSession = assessmentPackage.session;
+        const configured = Number(data.timeLimitMinutes ?? (data as Quiz & { durationMinutes?: number }).durationMinutes ?? 0);
+        if (configured > 0 && !timedSession) throw new Error("Timed session unavailable. Please refresh or contact your tutor.");
+        if (timedSession) {
+          setSession(timedSession);
+          deadlineClock.current = performance.now() + Math.max(0, timedSession.deadlineMs - timedSession.serverNowMs);
+          setSecondsRemaining(Math.max(0, Math.ceil((deadlineClock.current - performance.now()) / 1000)));
+          setStartedAt(new Date(timedSession.startedAtMs));
+          setAnswers(timedSession.answers.map(answer => ({questionId: answer.questionId, answer: answer.textAnswer})));
+          setDraftLoaded(true);
+        }
         setQuiz(data);
         setLinkedQuestions(questions);
 
-        if (data) {
-          const configuredTimeLimit = Number(data.timeLimitMinutes ?? (data as Quiz & { durationMinutes?: number }).durationMinutes ?? 0);
-          setSecondsRemaining(Number.isFinite(configuredTimeLimit) && configuredTimeLimit > 0 ? Math.floor(configuredTimeLimit) * 60 : 0);
-        }
       } catch (error) {
         console.error("Failed to load quiz:", error);
         setLoadError(error instanceof Error ? error.message : "Unable to open assessment.");
@@ -128,25 +144,47 @@ export default function TakeQuizPage() {
   }, [quiz, currentUser]);
 
   const attemptsExhausted = Boolean(attemptUsage && attemptUsage.attemptsRemaining <= 0 && !(attemptUsage.masteryRetakesEnabled && !attemptUsage.hasPassed));
-  const hasTimeLimit = Boolean(quiz && Number(quiz.timeLimitMinutes ?? (quiz as Quiz & { durationMinutes?: number }).durationMinutes ?? 0) > 0);
+  const hasTimeLimit = Boolean(session);
 
   useEffect(() => {
-    if (!quiz || !hasTimeLimit || submitted || attemptsExhausted || secondsRemaining <= 0) return;
-
-    const interval = window.setInterval(() => {
-      setSecondsRemaining((current) => {
-        if (current <= 1) {
-          window.clearInterval(interval);
-          void submitHandlerRef.current(true);
-          return 0;
-        }
-
-        return current - 1;
-      });
-    }, 1000);
-
+    if (!session || submitted || attemptsExhausted || attemptUsageLoading || !draftLoaded) return;
+    const tick = () => {
+      const remaining = Math.max(0, Math.ceil((deadlineClock.current - performance.now()) / 1000));
+      setSecondsRemaining(remaining);
+      if (remaining === 0 && !autoSubmitted.current) {
+        autoSubmitted.current = true;
+        void submitHandlerRef.current(true);
+      }
+    };
+    tick();
+    const interval = window.setInterval(tick, 250);
     return () => window.clearInterval(interval);
-  }, [quiz, hasTimeLimit, submitted, attemptsExhausted, secondsRemaining]);
+  }, [session, submitted, attemptsExhausted, attemptUsageLoading, draftLoaded]);
+
+  // A periodic dirty-save (not a debounce) also persists continuous essay
+  // typing. Failed saves retry while the server deadline is still open.
+  useEffect(() => { latestAnswers.current = answers; }, [answers]);
+  useEffect(() => {
+    if (!session || !quiz || submitted || !draftLoaded) return;
+    const flush = async () => {
+      if (!answersEdited.current || saveInFlight.current || submitting.current || performance.now() >= deadlineClock.current) return;
+      answersEdited.current = false;
+      saveInFlight.current = true;
+      try {
+        setSaveStatus("Saving responses…");
+        await saveTimedAssessmentAnswers(quiz.id, session.sessionId, latestAnswers.current);
+        setSaveStatus(answersEdited.current ? "Unsaved changes…" : "Responses saved.");
+      } catch {
+        answersEdited.current = true;
+        setSaveStatus("Responses not saved. Check your connection; only saved answers count after time expires.");
+      } finally {
+        saveInFlight.current = false;
+      }
+    };
+    const interval = window.setInterval(() => void flush(), 1500);
+    window.addEventListener("online", flush);
+    return () => { window.clearInterval(interval); window.removeEventListener("online", flush); };
+  }, [session, quiz, submitted, draftLoaded]);
 
   useEffect(() => {
     if (submitted) return;
@@ -179,7 +217,7 @@ export default function TakeQuizPage() {
 
   useEffect(() => {
     async function loadDraftAttempt() {
-      if (!quiz || !currentUser || draftLoaded || attemptsExhausted) return;
+      if (!quiz || !currentUser || draftLoaded || attemptsExhausted || session) return;
 
       try {
         const draft = await getQuizDraftAttempt({
@@ -205,9 +243,6 @@ export default function TakeQuizPage() {
               setCurrentIndex(draft.currentIndex);
             }
 
-            if (hasTimeLimit && typeof draft.secondsRemaining === "number") {
-              setSecondsRemaining(draft.secondsRemaining);
-            }
           }
         }
       } catch (error) {
@@ -218,12 +253,12 @@ export default function TakeQuizPage() {
     }
 
     loadDraftAttempt();
-  }, [quiz, currentUser, draftLoaded, attemptsExhausted, hasTimeLimit]);
+  }, [quiz, currentUser, draftLoaded, attemptsExhausted, session]);
 
   useEffect(() => {
-    if (!quiz || !currentUser || submitted || !draftLoaded || attemptsExhausted) return;
+    if (!quiz || !currentUser || submitted || !draftLoaded || attemptsExhausted || session) return;
 
-    const interval = window.setInterval(async () => {
+    const interval = window.setTimeout(async () => {
       try {
         await saveQuizDraftAttempt({
           quizId: quiz.id,
@@ -242,9 +277,9 @@ export default function TakeQuizPage() {
       } catch (error) {
         console.error("Failed to autosave draft attempt:", error);
       }
-    }, 5000);
+    }, 1000);
 
-    return () => window.clearInterval(interval);
+    return () => window.clearTimeout(interval);
   }, [
     quiz,
     currentUser,
@@ -257,6 +292,7 @@ export default function TakeQuizPage() {
     hasTimeLimit,
     startedAt,
     attemptsExhausted,
+    session,
   ]);
   
   const quizQuestions = useMemo(() => {
@@ -314,8 +350,10 @@ export default function TakeQuizPage() {
       : "bg-blue-50 text-blue-800";
 
   function selectAnswer(questionId: string, answer: string) {
-    if (submitted) return;
+    if (submitted || submitting.current || (session && performance.now() >= deadlineClock.current)) return;
 
+    answersEdited.current = true;
+    if (session) setSaveStatus("Unsaved changes…");
     setAnswers((current) => {
       const exists = current.some((item) => item.questionId === questionId);
 
@@ -360,11 +398,11 @@ export default function TakeQuizPage() {
   }
 
   async function handleSubmit(autoSubmit = false) {
-    if (!quiz || submitted || attemptsExhausted) return;
+    if (!quiz || submitted || attemptsExhausted || submitting.current) return;
 
     const unanswered = quizQuestions.length - answers.length;
 
-    if (!autoSubmit && unanswered > 0) {
+    if (!autoSubmit && !(session && performance.now() >= deadlineClock.current) && unanswered > 0) {
       const proceed = window.confirm(
         `You still have ${unanswered} unanswered question(s). Submit anyway?`
       );
@@ -372,6 +410,8 @@ export default function TakeQuizPage() {
       if (!proceed) return;
     }
 
+    submitting.current = true;
+    setSubmissionError("");
     setSavingAttempt(true);
 
     try {
@@ -399,6 +439,7 @@ export default function TakeQuizPage() {
         durationSeconds,
         answers: answersToSubmit,
         accessPassword,
+        sessionId: session?.sessionId,
         score: 0,
         totalMarks: 0,
         percentage: 0,
@@ -416,7 +457,7 @@ export default function TakeQuizPage() {
       // Draft cleanup and fullscreen exit are non-critical and must not
       // produce a false "failed to save" message after a successful write.
       try {
-        await deleteQuizDraftAttempt({
+        if (!session) await deleteQuizDraftAttempt({
           quizId: quiz.id,
           studentId: currentUser.uid,
         });
@@ -453,12 +494,9 @@ export default function TakeQuizPage() {
       }
     } catch (error) {
       console.error("Failed to save quiz attempt:", error);
-      alert(
-        error instanceof Error
-          ? `Failed to save quiz attempt: ${error.message}`
-          : "Failed to save quiz attempt. Please check your connection and try again."
-      );
+      setSubmissionError(error instanceof Error ? error.message : "Unable to confirm submission. Check your connection and retry or view your assessment history.");
     } finally {
+      submitting.current = false;
       setSavingAttempt(false);
     }
   }
@@ -739,13 +777,17 @@ export default function TakeQuizPage() {
             </Button>
 
             {!submitted ? (
+              <>
+              {saveStatus && <p role="status" className="text-sm text-slate-600">{saveStatus}</p>}
+              {submissionError && <p role="alert" className="text-sm text-red-700">{submissionError}</p>}
               <Button
                 className="mt-3 w-full"
                 disabled={savingAttempt || attemptsExhausted}
                 onClick={() => handleSubmit(false)}
               >
-                {savingAttempt ? "Submitting..." : "Submit Quiz"}
+                {savingAttempt ? "Submitting..." : session && secondsRemaining === 0 ? "Confirm submission" : "Submit Quiz"}
               </Button>
+              </>
             ) : (
               <Button
                 className="mt-3 w-full"

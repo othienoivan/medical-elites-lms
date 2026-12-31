@@ -3,6 +3,8 @@ import { getAuth } from "firebase-admin/auth";
 import { getStorage } from "firebase-admin/storage";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
+import { onSchedule } from "firebase-functions/v2/scheduler";
+import { assessmentDurationMs, assessmentDeadline, sessionAnswers, chooseSessionAnswers } from "./assessmentSessionPolicy";
 import { onDocumentUpdated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onObjectDeleted, onObjectFinalized } from "firebase-functions/v2/storage";
 import { defineSecret } from "firebase-functions/params";
@@ -1783,6 +1785,7 @@ export const reviewMarketplaceSellerVerification = onCall(
 );
 
 type QuizAttemptSubmission = {
+  sessionId?: unknown;
   quizId?: unknown;
   accessPassword?: unknown;
   quizTitle?: unknown;
@@ -2944,9 +2947,11 @@ export const submitQuizAttempt = onCall(
       throw new HttpsError("unauthenticated", "Please sign in before submitting this quiz.");
     }
 
-    const uid = request.auth.uid;
-    const authenticatedEmail = typeof request.auth.token.email === "string" ? request.auth.token.email : "";
-    const data = (request.data ?? {}) as QuizAttemptSubmission;
+    return submitQuizAttemptTrusted(request.auth.uid, typeof request.auth.token.email === "string" ? request.auth.token.email : "", (request.data ?? {}) as QuizAttemptSubmission);
+  },
+);
+
+async function submitQuizAttemptTrusted(uid: string, authenticatedEmail: string, data: QuizAttemptSubmission, scheduled = false) {
     const quizId = asText(data.quizId, 200);
     if (!quizId || quizId.includes("/")) {
       throw new HttpsError("invalid-argument", "A quiz ID is required.");
@@ -2957,12 +2962,14 @@ export const submitQuizAttempt = onCall(
       throw new HttpsError("permission-denied", "Only active students can submit quiz attempts.");
     }
 
-    await consumeRateLimit(uid, { scope: "quiz_submit", limit: 30, windowSeconds: 60 });
+    if (!scheduled) await consumeRateLimit(uid, { scope: "quiz_submit", limit: 30, windowSeconds: 60 });
     const quizRef = db.doc(`quizzes/${quizId}`);
     const counterRef = db.doc(`quizAttemptCounters/${uid}_${quizId}`);
     const attemptRef = db.collection("quizAttempts").doc(randomUUID());
 
     return db.runTransaction(async (transaction) => {
+      const liveProfile = await transaction.get(db.doc(`users/${uid}`));
+      if (!liveProfile.exists || liveProfile.get("isActive") === false || liveProfile.get("role") !== "student") throw new HttpsError("permission-denied", "Only active students can submit quiz attempts.");
       const quizSnapshot = await transaction.get(quizRef);
       if (!quizSnapshot.exists) {
         throw new HttpsError("not-found", "This quiz no longer exists.");
@@ -2973,11 +2980,28 @@ export const submitQuizAttempt = onCall(
         throw new HttpsError("failed-precondition", "This quiz is not currently available.");
       }
 
-      requireQuizOpen(quiz, data.accessPassword);
+      const sessionRef = assessmentSessionRef(uid, quizId);
+      const sessionSnapshot = await transaction.get(sessionRef);
+      const session = sessionSnapshot.get("status") === "active" ? sessionSnapshot.data() : undefined;
+      const now = Date.now();
+      const replay = sessionSnapshot.get("status") === "submitted" && Boolean(data.sessionId) && sessionSnapshot.get("sessionId") === data.sessionId;
+      const timed = assessmentDurationMs(quiz) > 0 || Boolean(session) || Boolean(data.sessionId);
+      if (!replay && timed && (!session || session.studentId !== uid || session.quizId !== quizId || session.sessionId !== data.sessionId)) {
+        throw new HttpsError("failed-precondition", "Open the assessment to resume its timed session.");
+      }
+      if (scheduled && !replay && (!session || now < session.deadlineMs)) throw new HttpsError("failed-precondition", "Session is not due.");
+      // A valid session already passed password validation. Revocation and
+      // publication checks still apply at finalization; deadline is immutable.
+      if (session || replay) requireQuizOpen({...quiz, requiresPassword: false, availableUntil: undefined}, undefined);
+      else requireQuizOpen(quiz, data.accessPassword);
       const authorizedCourseId = await quizCourseId(quiz, transaction);
       if (!authorizedCourseId || !(await learnerCourseIds(uid, transaction)).has(authorizedCourseId)) {
         throw new HttpsError("permission-denied", "You are not enrolled in this course unit.");
       }
+      if (replay) return sessionSnapshot.get("response") as {
+        attemptId: string; attemptsUsed: number; maximumAttempts: number; attemptsRemaining: number; masteryRetakesEnabled: boolean; hasPassed: boolean;
+        result: {score: number; totalMarks: number; percentage: number; passed: boolean; needsTutorReview: boolean; feedbackAvailable: boolean; answers: ReturnType<typeof gradeQuiz>["answers"]};
+      };
       const refs = Array.isArray(quiz.questions) ? quiz.questions : [];
       if (!refs.length || refs.length > 300) throw new HttpsError("failed-precondition", "Invalid assessment question list.");
       const questionIds = [...new Set(refs.map((ref: Record<string, unknown>) => asText(ref?.questionId, 200)))];
@@ -2985,7 +3009,11 @@ export const submitQuizAttempt = onCall(
       const questionDocs = await Promise.all(questionIds.map(id => transaction.get(db.collection("questions").doc(id))));
       const questions = new Map(questionDocs.filter(doc => doc.exists && questionBelongsToQuiz(doc.data() ?? {}, quiz, authorizedCourseId)).map(doc => [doc.id, doc.data() ?? {}]));
       let graded: ReturnType<typeof gradeQuiz>;
-      try { graded = gradeQuiz(quiz, questions, data.answers); }
+      try {
+        if (session && (JSON.stringify(session.questionIds) !== JSON.stringify(questionIds) || (session.examFingerprint && session.examFingerprint !== assessmentFingerprint(quiz, questions)))) throw new Error("Assessment changed during session.");
+        const submitted = session ? chooseSessionAnswers({deadlineMs: session.deadlineMs, answers: session.answers}, now, data.answers, questionIds) : data.answers;
+        graded = gradeQuiz(quiz, questions, submitted);
+      }
       catch { throw new HttpsError("invalid-argument", "Invalid assessment answers or question configuration."); }
 
       const configuredAttempts = Math.floor(finiteNumber(quiz.attemptsAllowed, 1));
@@ -3117,9 +3145,10 @@ export const submitQuizAttempt = onCall(
         createdByUid: asText(quiz.createdByUid ?? quiz.ownerUserId ?? quiz.tutorUid, 200) || null,
         tenantId: asText(quiz.tenantId ?? quiz.institutionId, 200) || null,
         institutionId: asText(quiz.institutionId, 200) || null,
-        startedAt: callableDate(data.startedAt),
+        startedAt: session ? new Date(session.startedAtMs) : callableDate(data.startedAt),
+        ...(session ? { sessionId: session.sessionId, deadlineAt: new Date(session.deadlineMs), autoSubmitted: now >= session.deadlineMs } : {}),
         submittedAt: FieldValue.serverTimestamp(),
-        durationSeconds: Math.max(0, Math.floor(finiteNumber(data.durationSeconds))),
+        durationSeconds: session ? Math.max(0, Math.floor((Math.min(now, session.deadlineMs) - session.startedAtMs) / 1000)) : Math.max(0, Math.floor(finiteNumber(data.durationSeconds))),
         answers: graded.answers,
         score,
         totalMarks,
@@ -3169,7 +3198,7 @@ export const submitQuizAttempt = onCall(
         transaction.set(enrollmentRef, progressionUpdate, { merge: true });
       }
 
-      return {
+      const response = {
         attemptId: attemptRef.id,
         attemptsUsed: nextUsed,
         maximumAttempts: masteryRetakesEnabled && !passed ? Math.max(maximumAttempts, nextUsed + 1) : maximumAttempts,
@@ -3178,10 +3207,13 @@ export const submitQuizAttempt = onCall(
         hasPassed: passed,
         result: { score, totalMarks, percentage, passed, needsTutorReview: graded.hasSubjective, feedbackAvailable: quiz.showFeedbackImmediately !== false, answers: quiz.showFeedbackImmediately !== false ? graded.answers : [] },
       };
+      if (session) transaction.set(sessionRef, {
+        status: "submitted", attemptId: attemptRef.id, answers: FieldValue.delete(), response,
+        finalizeAfter: FieldValue.delete(), submittedAt: FieldValue.serverTimestamp(),
+      }, {merge: true});
+      return response;
     });
-  },
-);
-
+  }
 
 /** Return authoritative lesson completion/unlock state for a student's module. */
 export const getLessonModuleProgress = onCall(
@@ -6365,6 +6397,97 @@ export const getPublishedModuleLessonsV2 = onCall(
 
 
 
+/** Preserve question/marking integrity if tutors edit a published paper while learners sit it. */
+function assessmentFingerprint(quiz: Record<string, unknown>, questions: Map<string, Record<string, unknown>>) {
+  const refs = (Array.isArray(quiz.questions) ? quiz.questions : []).map(ref => [ref.questionId, ref.order ?? null, ref.marks]);
+  const data = refs.map(([id]) => {
+    const q = questions.get(String(id)) ?? {};
+    return [id, q.type ?? null, q.questionText ?? null, q.correctAnswer ?? null, q.options ?? []];
+  });
+  return createHash("sha256").update(JSON.stringify([refs, data, quiz.passMark ?? 50])).digest("hex");
+}
+
+function assessmentSessionRef(uid: string, quizId: string) {
+  return db.collection("assessmentSessions").doc(createHash("sha256").update(JSON.stringify([uid, quizId])).digest("hex"));
+}
+
+async function openTimedAssessmentSession(uid: string, quizId: string, password: unknown, questionIds: string[], examFingerprint: string, expectedUpdateTime?: FirebaseFirestore.Timestamp) {
+  const ref = assessmentSessionRef(uid, quizId);
+  return db.runTransaction(async tx => {
+    const quizDoc = await tx.get(db.collection("quizzes").doc(quizId));
+    const quiz = quizDoc.data() ?? {};
+    if (!quizDoc.exists || (expectedUpdateTime && !quizDoc.updateTime?.isEqual(expectedUpdateTime))) throw new HttpsError("failed-precondition", "Assessment changed. Please reopen it.");
+    const profile = await tx.get(db.collection("users").doc(uid));
+    const course = await quizCourseId(quiz, tx);
+    if (!profile.exists || profile.get("role") !== "student" || profile.get("isActive") === false || !course || !(await learnerCourseIds(uid, tx)).has(course)) throw new HttpsError("permission-denied", "Assessment access is unavailable.");
+    const existing = await tx.get(ref);
+    const now = Date.now();
+    if (existing.get("status") === "active") {
+      if (existing.get("examFingerprint") !== examFingerprint) throw new HttpsError("failed-precondition", "Assessment questions changed during the active session. Contact your tutor.");
+      requireQuizOpen({...quiz, availableUntil: undefined}, password);
+      return {sessionId: existing.get("sessionId"), startedAtMs: existing.get("startedAtMs"), deadlineMs: existing.get("deadlineMs"), serverNowMs: now, answers: existing.get("answers") ?? []};
+    }
+    requireQuizOpen(quiz, password);
+    const [grant, attempts, counter] = await Promise.all([
+      tx.get(quizAttemptGrantRef(uid, quizId)),
+      tx.get(db.collection("quizAttempts").where("studentId", "==", uid).where("quizId", "==", quizId)),
+      tx.get(db.doc(`quizAttemptCounters/${uid}_${quizId}`)),
+    ]);
+    const completed = attempts.docs.filter(item => item.get("completed") !== false);
+    const used = Math.max(completed.length, finiteNumber(counter.get("attemptsUsed"), 0));
+    const maximum = Math.max(1, Math.floor(finiteNumber(quiz.attemptsAllowed, 1))) + Math.max(0, Math.floor(finiteNumber(grant.get("extraAttemptsGranted"), 0)));
+    const mastery = quiz.allowRetakesUntilPass === true && quiz.requiresPassForProgression !== false;
+    const passed = completed.some(item => item.get("markingPending") !== true && finiteNumber(item.get("finalPercentage") ?? item.get("percentage"), 0) >= finiteNumber(quiz.passMark, 50));
+    if ((mastery && passed) || (!mastery && used >= maximum)) throw new HttpsError("resource-exhausted", "No assessment attempts remain.");
+    const deadlineMs = assessmentDeadline(quiz, now);
+    const session = {sessionId: randomUUID(), studentId: uid, quizId, startedAtMs: now, deadlineMs, finalizeAfter: deadlineMs, questionIds, examFingerprint, answers: [], status: "active"};
+    tx.set(ref, session);
+    return {sessionId: session.sessionId, startedAtMs: now, deadlineMs, serverNowMs: now, answers: []};
+  });
+}
+
+export const saveTimedAssessmentAnswers = onCall({region: "us-central1", timeoutSeconds: 30}, async request => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
+  const uid = request.auth.uid;
+  const input = request.data ?? {};
+  const quizId = asText(input.quizId, 200);
+  if (!quizId || quizId.includes("/")) throw new HttpsError("invalid-argument", "Invalid assessment.");
+  await consumeRateLimit(uid, {scope: "timed_assessment_save", limit: 120, windowSeconds: 60});
+  const ref = assessmentSessionRef(uid, quizId);
+  return db.runTransaction(async tx => {
+    const snapshot = await tx.get(ref);
+    const session = snapshot.data();
+    if (!session || session.status !== "active" || session.sessionId !== input.sessionId || session.studentId !== uid || session.quizId !== quizId || Date.now() >= session.deadlineMs) throw new HttpsError("failed-precondition", "The timed session has ended or is no longer valid.");
+    const profile = await tx.get(db.collection("users").doc(uid));
+    const quiz = (await tx.get(db.collection("quizzes").doc(quizId))).data() ?? {};
+    const course = await quizCourseId(quiz, tx);
+    if (!profile.exists || profile.get("role") !== "student" || profile.get("isActive") === false || quiz.status !== "published" || quiz.isArchived === true || !course || !(await learnerCourseIds(uid, tx)).has(course)) throw new HttpsError("permission-denied", "Assessment access is unavailable.");
+    let answers;
+    try { answers = sessionAnswers(input.answers, session.questionIds); }
+    catch { throw new HttpsError("invalid-argument", "Invalid assessment responses."); }
+    if (Date.now() >= session.deadlineMs) throw new HttpsError("failed-precondition", "The timed session has ended.");
+    tx.set(ref, {answers, savedAt: FieldValue.serverTimestamp()}, {merge: true});
+    return {saved: true};
+  });
+});
+
+// Finalize offline/abandoned sessions with only answers accepted before the deadline.
+export const finalizeExpiredAssessmentSessions = onSchedule({region: "us-central1", schedule: "* * * * *", timeoutSeconds: 540}, async () => {
+  const due = await db.collection("assessmentSessions").where("finalizeAfter", "<=", Date.now()).orderBy("finalizeAfter").limit(50).get();
+  for (const doc of due.docs) {
+    const session = doc.data();
+    try {
+      await submitQuizAttemptTrusted(session.studentId, "", {quizId: session.quizId, sessionId: session.sessionId}, true);
+    } catch (error) {
+      console.error("Timed assessment finalization requires retry", {sessionDocumentId: doc.id, code: error instanceof HttpsError ? error.code : "internal"});
+      await db.runTransaction(async tx => {
+        const current = await tx.get(doc.ref);
+        if (current.get("status") === "active" && current.get("sessionId") === session.sessionId) tx.set(doc.ref, {finalizeAfter: Date.now() + 300_000}, {merge: true});
+      });
+    }
+  }
+});
+
 /** Trusted learner assessment loader. */
 export const getStudentQuizCatalogue = onCall({ region: "us-central1", timeoutSeconds: 60 }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
@@ -6510,8 +6633,14 @@ export const getStudentAssessmentPackage = onCall(
     }
     const input = (request.data ?? {}) as Record<string, unknown>;
     await consumeRateLimit(uid, { scope: "assessment_package", limit: 30, windowSeconds: 60 });
-    if (input.metadataOnly === true) return { quiz: studentQuizProjection(quizSnapshot.id, quizData), questions: [] };
-    requireQuizOpen(quizData, input.accessPassword);
+    if (input.metadataOnly === true) {
+      if (input.validatePassword === true) requireQuizOpen(quizData, input.accessPassword);
+      return { quiz: studentQuizProjection(quizSnapshot.id, quizData), questions: [] };
+    }
+    const existingSession = role === "student" ? await assessmentSessionRef(uid, quizSnapshot.id).get() : null;
+    const timed = role === "student" && (assessmentDurationMs(quizData) > 0 || existingSession?.get("status") === "active");
+    if (timed && existingSession?.get("status") === "active") requireQuizOpen({...quizData, availableUntil: undefined}, input.accessPassword);
+    else requireQuizOpen(quizData, input.accessPassword);
 
     const questionIds = Array.isArray(quizData.questions)
       ? quizData.questions
@@ -6527,8 +6656,9 @@ export const getStudentAssessmentPackage = onCall(
       : [];
 
     const questions: Array<Record<string, unknown>> = [];
+    const rawQuestions = new Map<string, Record<string, unknown>>();
 
-    if (!questionIds.length || questionIds.length > 300 || questionIds.some(id => id.includes("/"))) throw new HttpsError("failed-precondition", "Invalid assessment question list.");
+    if (!questionIds.length || questionIds.length > 300 || new Set(questionIds).size !== questionIds.length || questionIds.some(id => id.includes("/"))) throw new HttpsError("failed-precondition", "Invalid assessment question list.");
     for (const questionId of questionIds) {
       const questionSnapshot = await db
         .collection("questions")
@@ -6539,12 +6669,14 @@ export const getStudentAssessmentPackage = onCall(
         throw new HttpsError("failed-precondition", "A linked question is unavailable or outside this assessment's scope.");
       }
 
+      rawQuestions.set(questionSnapshot.id, questionSnapshot.data() ?? {});
       questions.push(studentQuestionProjection(questionSnapshot.id, questionSnapshot.data() ?? {}));
     }
 
     return {
       quiz: studentQuizProjection(quizSnapshot.id, quizData),
       questions,
+      ...(timed ? {session: await openTimedAssessmentSession(uid, quizSnapshot.id, input.accessPassword, questionIds, assessmentFingerprint(quizData, rawQuestions), quizSnapshot.updateTime)} : {}),
     };
   }
 );
