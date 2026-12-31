@@ -111,6 +111,8 @@ export default function ExaminationSubmissionsPage() {
       setSaving(item.id);
       await markExaminationSubmission(item.id, score, item.totalMarks, feedback);
       await load();
+    } catch(error) {
+      alert(error instanceof Error?error.message:"Unable to save the examination mark.");
     } finally {
       setSaving(null);
     }
@@ -123,6 +125,8 @@ export default function ExaminationSubmissionsPage() {
       setSaving(item.id);
       await releaseExaminationResults(item.id);
       await load();
+    } catch(error) {
+      alert(error instanceof Error?error.message:"Unable to release the result.");
     } finally {
       setSaving(null);
     }

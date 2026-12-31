@@ -4,19 +4,21 @@ import test from "node:test";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
-test("programme-assigned students may submit published examinations", () => {
+test("formal examination paper, sessions and submissions are mediated by trusted handlers", () => {
   const rules = read("firestore.rules");
+  const backend = read("functions/src/formalExaminations.ts");
   const start = rules.indexOf("match /examinationSubmissions/{documentId}");
   const block = rules.slice(start, rules.indexOf("match /examinationMarkingReviews/{documentId}", start));
-  assert.match(block, /hasProgrammeAssignment/);
-  assert.match(block, /hasCourseUnitAssignment/);
-  assert.match(block, /request\.resource\.data\.studentId == request\.auth\.uid/);
-  assert.match(block, /data\.status == 'published'/);
+  assert.match(block, /allow create, update, delete: if false/);
+  assert.match(backend, /a.programmes.has\(programme\)/);
+  assert.match(backend, /a.courses.has\(course\)/);
+  assert.match(backend, /tx.create\(submissionRef,row\)/);
 });
 
-test("submission stores an immutable question snapshot", () => {
-  const source = read("src/firebase/examinationSubmissions.ts");
-  assert.match(source, /questionsSnapshot: parseOnlineExamination/);
+test("submission stores an immutable server question snapshot", () => {
+  const source = read("functions/src/formalExaminations.ts");
+  assert.match(source, /questionsSnapshot:s.questions/);
+  assert.match(source, /parseOnlineExamination\(text\(exam.uploadedExamExtractedText\)\)/);
 });
 
 test("tutor submissions are grouped and exportable as PDF", () => {
@@ -29,7 +31,7 @@ test("tutor submissions are grouped and exportable as PDF", () => {
 
 test("mobile browsers without the Fullscreen API can start securely", () => {
   const source = read("src/pages/StudentExaminationSittingPage.tsx");
-  assert.match(source, /if\(!fullscreenSupported\)\{setStarted\(true\);return\}/);
+  assert.match(source, /if\(fullscreenSupported&&!document.fullscreenElement\)await document.documentElement.requestFullscreen/);
   assert.match(source, /Start Secure Examination/);
   assert.match(source, /document\.hidden/);
   assert.match(source, /if\(fullscreenSupported\)document\.addEventListener\("fullscreenchange"/);
@@ -38,12 +40,12 @@ test("mobile browsers without the Fullscreen API can start securely", () => {
 test("answers use global-position keys instead of repeated section numbers", () => {
   const parser = read("src/utils/onlineExaminationParser.ts");
   const sitting = read("src/pages/StudentExaminationSittingPage.tsx");
-  const submissions = read("src/firebase/examinationSubmissions.ts");
+  const submissions = read("functions/src/formalExaminations.ts");
   const tutorPage = read("src/pages/ExaminationSubmissionsPage.tsx");
   assert.match(parser, /return `q_\$\{index \+ 1\}`/);
-  assert.match(sitting, /onlineExamAnswerKey\(question,currentIndex\)/);
+  assert.match(sitting, /key=question.answerKey/);
   assert.doesNotMatch(sitting, /answers\[String\(question\.number\)\]/);
-  assert.match(submissions, /answerKey: onlineExamAnswerKey\(question, index\)/);
+  assert.match(submissions, /answerKey:onlineExamAnswerKey\(q,i\)/);
   assert.match(tutorPage, /item\.answersJson\?\.\[answerKey\]/);
 });
 

@@ -123,52 +123,6 @@ export async function getExaminationById(
   };
 }
 
-export async function getPublishedStudentExaminations(
-  courseUnitIds: Iterable<string>,
-  programmeIds: Iterable<string> = []
-): Promise<Examination[]> {
-  const ids = [...new Set(courseUnitIds)].filter(Boolean);
-  const programmes = [...new Set(programmeIds)].filter(Boolean);
-  if (!auth.currentUser || (ids.length === 0 && programmes.length === 0)) return [];
-
-  // `courseUnitId` is canonical. `courseId` is retained as a read-only
-  // compatibility path for examinations published by older releases.
-  const lookups = ids.flatMap((courseUnitId) => [
-    getDocs(query(
-      collection(db, COLLECTION),
-      where("courseUnitId", "==", courseUnitId),
-      where("status", "==", "published")
-    )),
-    getDocs(query(
-      collection(db, COLLECTION),
-      where("courseId", "==", courseUnitId),
-      where("status", "==", "published")
-    )),
-  ]);
-  programmes.forEach((programmeId) => lookups.push(getDocs(query(
-    collection(db, COLLECTION),
-    where("programmeId", "==", programmeId),
-    where("status", "==", "published")
-  ))));
-  const results = await Promise.allSettled(lookups);
-  const byId = new Map<string, Examination>();
-  results.forEach((result) => {
-    if (result.status === "rejected") {
-      console.warn("A published examination source could not be loaded:", result.reason);
-      return;
-    }
-    result.value.docs.forEach((snapshot) => byId.set(snapshot.id, {
-      ...(snapshot.data() as Omit<Examination, "id">),
-      id: snapshot.id,
-    }));
-  });
-  return [...byId.values()].sort((a, b) => {
-    const aDate = a.opensAt ? new Date(a.opensAt).getTime() : 0;
-    const bDate = b.opensAt ? new Date(b.opensAt).getTime() : 0;
-    return bDate - aDate || a.title.localeCompare(b.title);
-  });
-}
-
 export async function updateExamination(
   id: string,
   data: Partial<Examination>,

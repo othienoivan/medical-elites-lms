@@ -49,7 +49,7 @@ export default function ExaminationDocumentPanel({ value, onChange, onGenerateMa
           <p className="mt-1 text-sm text-slate-600">Accepted: PDF, DOCX, TXT, HTML and PPTX.</p>
           <div className="mt-4">
             <FileUpload
-              folder="documents"
+              folder="examination-private"
               accept={ACCEPTED_EXAM_FILES}
               label={value.uploadedExamUrl ? "Replace Examination" : "Upload Examination"}
               customMetadata={{ resourceType: "examination-paper" }}
@@ -93,7 +93,7 @@ export default function ExaminationDocumentPanel({ value, onChange, onGenerateMa
           <p className="mt-1 text-sm text-slate-600">Upload an approved guide or generate a draft from the uploaded examination.</p>
           <div className="mt-4">
             <FileUpload
-              folder="documents"
+              folder="examination-private"
               accept={ACCEPTED_EXAM_FILES}
               label={value.uploadedMarkingGuideUrl ? "Replace Marking Guide" : "Upload Marking Guide"}
               customMetadata={{ resourceType: "examination-marking-guide" }}

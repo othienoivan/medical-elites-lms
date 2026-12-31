@@ -24,7 +24,8 @@ export type UploadFolder =
   | "audio"
   | "documents"
   | "html5"
-  | "lesson-resources";
+  | "lesson-resources"
+  | "examination-private";
 
 export type UploadResult = {
   fileName: string;
@@ -374,10 +375,10 @@ export async function uploadFileToStorage({
            * reservation and increase usedBytes.
            */
           try {
-            const downloadUrl =
-              await getDownloadURL(
-                uploadTask.snapshot.ref,
-              );
+            // Never persist a long-lived bearer URL for an examination file.
+            const downloadUrl = folder === "examination-private"
+              ? `private-storage:${filePath}`
+              : await getDownloadURL(uploadTask.snapshot.ref);
 
             resolve({
               fileName: file.name,

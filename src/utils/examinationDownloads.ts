@@ -1,3 +1,6 @@
+import { getBlob, ref } from "firebase/storage";
+import { storage } from "../config/firebase";
+
 function safeFileName(value: string, fallback: string): string {
   const cleaned = value.trim().replace(/[^a-z0-9_-]+/gi, "-").replace(/^-+|-+$/g, "");
   return cleaned || fallback;
@@ -14,6 +17,13 @@ function triggerDownload(url: string, fileName: string) {
 }
 
 export async function downloadRemoteFile(url: string, fileName: string): Promise<void> {
+  if (url.startsWith("private-storage:")) {
+    const blob = await getBlob(ref(storage, url.slice("private-storage:".length)));
+    const objectUrl = URL.createObjectURL(blob);
+    triggerDownload(objectUrl, fileName);
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    return;
+  }
   try {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`Download failed (${response.status}).`);
