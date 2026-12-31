@@ -27,6 +27,9 @@ Daily and webhooks; never copy production secrets or live payment identifiers.
 Use synthetic institutions, students, courses, claims and exam files only.
 
 ## Read-only examination inventory
+
+Use the [migration and recovery checklist](examination-migration-runbook.md)
+for interpreting file scope, validating backups and planning rollback.
 Requires Application Default Credentials (ADC) with Firestore read and
 Storage object metadata read access; Firebase CLI login alone may not
 provide ADC. Use least-privileged IAM roles rather than downloading service

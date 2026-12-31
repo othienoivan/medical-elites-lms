@@ -89,7 +89,57 @@ async function deny(client, item) {
   await assert.rejects(getBytes(target), denied);
   await assert.rejects(getDownloadURL(target), denied);
 }
-async function verifyTokenRevocation(item, legacy) {
+// Synthetic guide only. A rollback restores the bytes and ownership metadata
+// to a fresh protected object. It must never reinstate the old bearer URL.
+async function rehearseRecovery(item, current, owner, learner, oldUrl) {
+  assert.equal(item.path, 'tenants/' + school + '/uploads/' + owner.uid + '/documents/' + run + '_legacy-guide.txt');
+  assert.equal(current.metadata.uploaderUid, owner.uid);
+  assert.equal(current.metadata.tenantId, school);
+  assert.equal(current.metadata.resourceType, 'examination-marking-guide');
+  const source = bucket.file(item.path, { generation: current.generation });
+  const [backup] = await source.download({ validation: 'crc32c' });
+  assert.deepEqual(backup, item.bytes);
+  const row = db.doc('examinations/' + run + '_rollback');
+  const fixed = { ownerUserId: owner.uid, institutionId: school, status: 'draft', totalMarks: 1 };
+  await create(row.path, { ...fixed, uploadedMarkingGuideUrl: oldUrl.href, uploadedMarkingGuideFilePath: item.path });
+  const original = await row.get();
+  const pointer = path => ({ uploadedMarkingGuideUrl: 'private-storage:' + path, uploadedMarkingGuideFilePath: path });
+
+  async function restore(label) {
+    const path = 'tenants/' + school + '/uploads/' + owner.uid + '/examination-private/' + run + '_' + label + '.txt';
+    const file = bucket.file(path);
+    await file.save(backup, {
+      resumable: false, validation: 'crc32c', preconditionOpts: { ifGenerationMatch: 0 },
+      metadata: { contentType: current.contentType, cacheControl: 'private, no-store',
+        metadata: { resourceType: current.metadata.resourceType, uploaderUid: owner.uid, tenantId: school,
+          originalFileName: current.metadata.originalFileName, uploadFolder: 'examination-private' } },
+    });
+    objects.add(path);
+    const [copy] = await file.getMetadata();
+    assert.equal(copy.crc32c, current.crc32c);
+    assert(!copy.metadata.firebaseStorageDownloadTokens);
+    await read(owner, { path, bytes: backup });
+    await deny(learner, { path });
+    return path;
+  }
+
+  const candidate = await restore('migrated');
+  const match = { ifGenerationMatch: current.generation, ifMetagenerationMatch: current.metageneration };
+  const revoke = { metadata: { firebaseStorageDownloadTokens: null } };
+  await assert.rejects(item.file.setMetadata(revoke, { ...match, ifGenerationMatch: '0' }), e => Number(e.code) === 412);
+  await item.file.setMetadata(revoke, match);
+  const changed = await row.update(pointer(candidate), { lastUpdateTime: original.updateTime });
+  assert.deepEqual((await row.get()).data(), { ...fixed, ...pointer(candidate) });
+  await assert.rejects(row.update(pointer(item.path), { lastUpdateTime: original.updateTime }), e => e.code === 9);
+  pass('Migration preserved ownership and rejected stale Storage and Firestore writes');
+
+  const restored = await restore('restored');
+  await row.update(pointer(restored), { lastUpdateTime: changed.writeTime });
+  assert.deepEqual((await row.get()).data(), { ...fixed, ...pointer(restored) });
+  pass('Restored guide bytes to a fresh private path without restoring the bearer link');
+}
+
+async function verifyTokenRevocation(item, legacy, owner, learner) {
   const [meta] = await item.file.getMetadata();
   const existing = meta.metadata?.firebaseStorageDownloadTokens;
   if (existing) tokenCount++;
@@ -107,7 +157,7 @@ async function verifyTokenRevocation(item, legacy) {
     const before = await fetch(url, options);
     assert.equal(before.status, 200);
     assert.deepEqual(Buffer.from(await before.arrayBuffer()), item.bytes);
-    await item.file.setMetadata({ metadata: { firebaseStorageDownloadTokens: null } });
+    await rehearseRecovery(item, current, owner, learner, url);
     const after = await fetch(url, options);
     assert([401, 403].includes(after.status), 'Synthetic URL still available after revocation');
     await after.body?.cancel();
@@ -175,7 +225,7 @@ try {
   const ordinary = await upload(owner, 'ordinary.txt', 'Synthetic course notes', { folder: 'documents' });
   pass('Authenticated tutor uploaded five disposable objects');
   for (const item of [examFile, guideFile, legacy, independent]) {
-    await verifyTokenRevocation(item, item === legacy);
+    await verifyTokenRevocation(item, item === legacy, owner, learner);
     await read(owner, item);
     if (item === independent) await deny(localAdmin, item);
     else await read(localAdmin, item);

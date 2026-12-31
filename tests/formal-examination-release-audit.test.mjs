@@ -49,3 +49,47 @@ test('staging Firebase configuration preserves production policies and targets s
   delete stage.hosting.site;stage.hosting.public=base.hosting.public;
   assert.deepEqual(stage,base);
 });
+
+test('reconciliation separates conflicting scope, missing scope and personal uploads', async () => {
+  const {scopeEvidence} = await import('../scripts/audit-formal-examination-release.mjs');
+  const personal='users/tutor/uploads/documents/paper.pdf';
+  assert.equal(scopeEvidence(personal, {}, {tenant:'school'}),'personal-path-scoped-exam');
+  assert.equal(scopeEvidence(personal, meta, {}),'personal-path-with-tenant-tag');
+  assert.equal(scopeEvidence(path, meta, {}),'tenant-path-unscoped-exam');
+  assert.equal(scopeEvidence(path, meta, {tenant:'other'}),'tenant-disagreement');
+  assert.equal(scopeEvidence(path, meta, {tenant:'school'}),'tenant-match');
+  assert.equal(scopeEvidence(path, {}, {tenant:'school'}),'missing-object-tenant');
+  assert.equal(scopeEvidence(path, meta, {conflict:true}),'exam-fields-disagree');
+  assert.equal(scopeEvidence(path, {metadata:{tenantId:'foreign'}}, {}),'path-tag-disagreement');
+});
+
+test('group legacy evidence without granting ownership or logging identities', async () => {
+  const data = {
+    examinations:[{id:'exam-private-id',row:{createdBy:'legacy@example.com',tenantId:'school',institutionId:'different',uploadedExamFilePath:path}}],
+    contentShareLinks:[{row:{contentType:'examination',resourceId:'exam-private-id'}}],
+    examinationSubmissions:['gone','gone','other',''].map((examinationId,i)=>({id:String(i),row:{examinationId,studentId:'private-student',totalMarks:1}})),
+  };
+  const report=await inventory({project,bucket,rows:async function*(c){yield* data[c]},lookupMetadata:async()=>meta,activeCounts:async()=>({})});
+  assert.equal(report.issues['examination-owner-missing'],1);
+  assert.equal(report.issues['examination-tenant-conflict'],1);
+  assert.equal(report.review.ownerEvidence['legacy-creator-only'],1);
+  assert.equal(report.review.orphanExamGroups,2);
+  assert.deepEqual(report.review.orphanReasons,{'unmatched-id':3,'absent-id':1});
+  assert.equal(report.review.publicFileReferences,1);
+  for(const value of ['legacy@example.com','exam-private-id','private-student','gone',path]) assert(!JSON.stringify(report).includes(value));
+});
+
+test('read-only cross checks separate staff and course evidence and do not infer an exam tenant',async()=>{
+  const calls=[];
+  const report=await inventory({project,bucket,rows:async function*(collection){
+    if(collection==='examinations') for(const id of ['one','two'])yield {id,row:{ownerUserId:'tutor',courseUnitId:'course-sensitive',uploadedExamFilePath:path}};
+  },lookupRecord:async (collection,id)=>{
+    calls.push([collection,id]);
+    return collection==='users'?{tenantId:'school',role:'tutor',isActive:true}:{institutionId:'unrelated',ownerUserId:'other'};
+  },lookupMetadata:async()=>meta,activeCounts:async()=>({})});
+  assert.deepEqual(calls,[['users','tutor'],['courses','course-sensitive']]);
+  assert.deepEqual(report.review.crossChecks,{ownerScope:{'matches-file':2},courseScope:{'differs-from-file':2},courseOwner:{different:2},account:{'active-staff':2}});
+  assert.equal(report.issues['tenant-metadata-needs-review'],2);
+  assert.equal(report.issues['file-scope-evidence-needs-review'],2);
+  assert(!JSON.stringify(report).includes('course-sensitive'));
+});
