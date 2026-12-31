@@ -1,0 +1,8 @@
+[
+  {
+    "origin": ["https://medical-elites-lms-staging.web.app"],
+    "method": ["GET", "HEAD"],
+    "responseHeader": ["Content-Type", "Content-Disposition", "Content-Length", "Range"],
+    "maxAgeSeconds": 3600
+  }
+]

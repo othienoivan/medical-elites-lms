@@ -14,6 +14,7 @@ export default function ExaminationSubmissionsPage() {
   const [items, setItems] = useState<ExaminationSubmission[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState<string | null>(null);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [aiWorking, setAiWorking] = useState<string | null>(null);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [selectedCourseUnit, setSelectedCourseUnit] = useState<string | null>(null);
@@ -103,13 +104,16 @@ export default function ExaminationSubmissionsPage() {
     }
   }
 
-  async function mark(item: ExaminationSubmission) {
-    const score = Number(prompt(`Final tutor-approved score for ${item.studentName} out of ${item.totalMarks}:`, String(item.score ?? item.aiSuggestedScore ?? 0)));
-    if (!Number.isFinite(score) || score < 0 || score > item.totalMarks) return alert("Enter a valid score within the total marks.");
-    const feedback = prompt("Final tutor feedback:", item.tutorFeedback || item.aiSuggestedFeedback || "") ?? "";
+  async function mark(item: ExaminationSubmission, form: FormData) {
+    if (saving || item.released || editingId !== item.id) return;
+    const raw = String(form.get("score") ?? "").trim();
+    const score = Number(raw);
+    if (!raw || !Number.isFinite(score) || score < 0 || score > item.totalMarks) return alert("Enter a valid score within the total marks.");
+    const feedback = String(form.get("feedback") ?? "").trim();
     try {
       setSaving(item.id);
       await markExaminationSubmission(item.id, score, item.totalMarks, feedback);
+      setEditingId(null);
       await load();
     } catch(error) {
       alert(error instanceof Error?error.message:"Unable to save the examination mark.");
@@ -215,11 +219,33 @@ export default function ExaminationSubmissionsPage() {
       <div className="mt-5 whitespace-pre-wrap rounded-xl border bg-slate-50 p-5 leading-7">{item.answerText}</div>
       {item.aiSuggestedScore !== undefined && <div className="mt-4 rounded-xl border border-violet-200 bg-violet-50 p-4 text-violet-950"><p className="flex items-center gap-2 font-bold"><Bot size={18}/>AI suggestion: {item.aiSuggestedScore}/{item.totalMarks}</p><p className="mt-2 whitespace-pre-wrap text-sm">{item.aiSuggestedFeedback}</p><p className="mt-2 text-xs font-semibold">Tutor review required before this becomes the final mark.</p></div>}
       {item.tutorFeedback && <div className="mt-4 rounded-xl bg-blue-50 p-4 text-blue-900"><strong>Final corrections and feedback:</strong><p className="mt-2 whitespace-pre-wrap">{item.tutorFeedback}</p></div>}
+      {editingId === item.id && !item.released && (
+        <form className="mt-5 space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-5"
+          onSubmit={event => { event.preventDefault(); void mark(item, new FormData(event.currentTarget)); }}>
+          <label className="block font-semibold text-slate-900">
+            Final score out of {item.totalMarks}
+            <input name="score" type="number" required min={0} max={item.totalMarks} step="any"
+              defaultValue={item.score ?? item.aiSuggestedScore ?? ""} disabled={!!saving}
+              className="mt-2 block w-36 rounded-lg border border-slate-300 bg-white p-3" />
+          </label>
+          <label className="block font-semibold text-slate-900">
+            Tutor feedback
+            <textarea name="feedback" rows={4} maxLength={12000} disabled={!!saving}
+              defaultValue={item.tutorFeedback ?? item.aiSuggestedFeedback ?? ""}
+              className="mt-2 block w-full rounded-lg border border-slate-300 bg-white p-3 font-normal" />
+          </label>
+          <p className="text-sm text-slate-600">The student will see this score and feedback after you release the result.</p>
+          <div className="flex flex-wrap gap-3">
+            <Button type="submit" disabled={!!saving}><Save size={17}/>{saving ? "Saving..." : "Save final mark"}</Button>
+            <Button variant="outline" disabled={!!saving} onClick={() => setEditingId(null)}>Cancel</Button>
+          </div>
+        </form>
+      )}
       <div className="mt-4 flex flex-wrap gap-3">
         <Button variant="outline" disabled={downloading === item.id} onClick={() => void downloadAttempt(item)}><Download size={17}/>{downloading === item.id ? "Preparing PDF..." : "Download Attempt PDF"}</Button>
-        <Button variant="outline" disabled={aiWorking === item.id || item.released} onClick={() => void assist(item)}><Bot size={17}/>{aiWorking === item.id ? "AI Reviewing..." : "AI Assist Marking"}</Button>
-        <Button disabled={saving === item.id || item.released} onClick={() => void mark(item)}><Save size={17}/>{saving === item.id ? "Saving..." : item.status === "marked" ? "Review / Remark" : "Approve Final Mark"}</Button>
-        <Button disabled={saving === item.id || item.status !== "marked" || item.released} onClick={() => void release(item)}><Send size={17}/>{item.released ? "Results Released" : "Release Results & Corrections"}</Button>
+        <Button variant="outline" disabled={!!aiWorking || !!saving || !!editingId || item.released} onClick={() => void assist(item)}><Bot size={17}/>{aiWorking === item.id ? "AI Reviewing..." : "AI Assist Marking"}</Button>
+        {editingId !== item.id && <Button disabled={!!saving || !!editingId || !!aiWorking || item.released} onClick={() => setEditingId(item.id)}><Save size={17}/>{item.status === "marked" ? "Review / Remark" : "Approve Final Mark"}</Button>}
+        <Button disabled={!!saving || !!editingId || !!aiWorking || item.status !== "marked" || item.released} onClick={() => void release(item)}><Send size={17}/>{item.released ? "Results Released" : "Release Results & Corrections"}</Button>
       </div>
     </Card>
   );
@@ -267,7 +293,7 @@ export default function ExaminationSubmissionsPage() {
         </section>
       ) : (
         <section>
-          <button type="button" onClick={() => setSelectedStudentId(null)} className="mb-5 flex items-center gap-2 font-bold text-blue-700"><ArrowLeft size={18}/>Back to Students</button>
+          <button type="button" onClick={() => { setEditingId(null); setSelectedStudentId(null); }} className="mb-5 flex items-center gap-2 font-bold text-blue-700"><ArrowLeft size={18}/>Back to Students</button>
           <div className="mb-5 rounded-2xl bg-slate-900 px-5 py-4 text-white"><p className="text-xs font-bold uppercase tracking-wider text-blue-300">{selectedGroup.courseUnit}</p><h2 className="text-2xl font-black">{selectedStudent.studentName}</h2><p className="mt-1 text-sm text-slate-300">{selectedStudent.submissions.length} submitted examination{selectedStudent.submissions.length === 1 ? "" : "s"}</p></div>
           <div className="space-y-5">{selectedStudent.submissions.map(renderSubmission)}</div>
         </section>

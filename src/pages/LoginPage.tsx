@@ -47,10 +47,6 @@ export default function LoginPage() {
   const [passwordResetMessage, setPasswordResetMessage] = useState("");
 
   useEffect(() => {
-    if (returnPath) sessionStorage.setItem("redirectAfterLogin", returnPath);
-  }, [returnPath]);
-
-  useEffect(() => {
     async function finishLogin() {
       if (authLoading || !currentUser || !userProfile) return;
 

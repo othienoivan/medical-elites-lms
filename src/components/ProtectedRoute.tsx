@@ -25,8 +25,9 @@ export default function ProtectedRoute({
   }
 
   if (!currentUser) {
+    // The login URL carries the deep link. Sign-out can render this route
+    // briefly before the portal navigates to /login. Never persist it here.
     const redirectPath = location.pathname + location.search;
-    sessionStorage.setItem("redirectAfterLogin", redirectPath);
 
     return (
       <Navigate

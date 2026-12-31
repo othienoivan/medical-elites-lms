@@ -2,7 +2,7 @@
 **No production migration or deployment is performed by this commit.**
 
 ## Release target
-Approved staging ID: `medical-elites-lms-staging` (availability not yet verified).
+Approved and provisioned staging ID: `medical-elites-lms-staging`.
 Production: `medical-elites-lms`. Do not use production to test staging rules.
 The stacked candidate contains PRs #21–34 (all draft when checked); #31–34
 have passing workflow runs, #21–30 have no verified run. Test the complete
@@ -10,7 +10,7 @@ candidate on staging before merging or releasing it. Recheck every PR head,
 base, approvals and checks; resolve conflicts without force-pushing. Merging
 this chain does not automatically deploy Firebase.
 
-## Provisioning (authorized operator)
+## Initial provisioning only (skip for the existing staging project)
 From an authenticated local terminal, run `firebase login` and
 `firebase projects:list`. If the approved ID is available, create the project:
 ```
@@ -89,9 +89,10 @@ It uses an explicit staging project and per-function filters; do not substitute
 the production project. The script does not create any secrets.
 
 Run the authenticated synthetic test from the repository root on authenticated
-Google Cloud Shell or a Linux terminal with gcloud, project owner-approved
-staging fixture permissions, enabled email/password authentication, and the
-staging client config:
+Google Cloud Shell or a Linux terminal with gcloud, Firebase CLI, project
+owner-approved staging fixture permissions, enabled email/password authentication,
+and the staging client config. Both live suites compare all six client settings
+with Firebase's registered staging web app before creating any accounts.
 ```
 node scripts/test-live-examination-staging.mjs --project medical-elites-lms-staging --confirm-synthetic-writes medical-elites-lms-staging
 ```
@@ -103,7 +104,46 @@ For the broader full-app staging integration test, use dedicated test secrets
 and review the full-app staging configuration separately. The examination-only
 deployment is not sufficient to test every LMS feature.
 
-Run Storage CORS, IAM and Scheduler checks in the real staging bucket.
+### Private files and authenticated browser checks
+
+Use the staging project's default bucket and ADC. Storage rules look up the
+caller's profile in Firestore. Verify that the staging Cloud Storage for
+Firebase service agent has the Firebase Rules Firestore Service Agent role.
+If that binding is missing, request approval for the staging service agent
+only. Never relax file rules to compensate for a denied profile lookup.
+An approved CORS configuration for the test portal is in
+`storage-cors.staging.json`. It permits GET and HEAD only from the staging
+Hosting origin. Check existing entries before any bucket configuration change.
+Use the actual authenticated GET response to verify the origin, since a
+successful preflight and HTTP 200 alone can still leave Chrome unable to read
+the response. The staging service agent and CORS setup do not carry over
+to the production bucket.
+
+```
+node scripts/test-live-examination-storage.mjs --project medical-elites-lms-staging --confirm-synthetic-writes medical-elites-lms-staging
+```
+
+The script requires staging-only Auth administration for verified cleanup
+after long browser sessions. It checks an authenticated uploader, a learner, an unrelated tutor,
+two institution administrators and a signed-out client. It uploads synthetic
+papers, a guide, a tagged legacy file and ordinary class notes. It reports
+automatically generated bearer tokens, revokes tokens on its own private
+fixtures, and checks that the original synthetic legacy URL fails afterwards.
+An automatic token count above zero requires review even if all rule checks
+pass. The test uses the client SDK for file access, bypassing the app's
+quota reservation workflow. It does not prove that upload accounting works.
+
+To check the UI, append `--browser` in a private, unrecorded terminal. Avoid
+copying disposable credentials to chat, logs or a password manager. Use only
+`https://medical-elites-lms-staging.web.app`. Sign in as the test student,
+open Examinations, start the synthetic paper, select A, wait for autosave,
+then submit. Confirm that the score is hidden and sign out. As the test tutor,
+download both originals from Examination Bank, mark the submission 1 out
+of 1 and release it. Sign in again as the student and check the released
+score and feedback. Sign out and enter `done` in the terminal. Check the
+verified answer, release and cleanup summary. Normal cleanup also starts
+after 30 minutes. A killed process or disconnected VM can prevent cleanup.
+Do not leave synthetic accounts or files active after a failed check.
 
 ## Acceptance and cutover
 - Synthetic staff/student matrix: enrollment vs non-enrollment; same versus

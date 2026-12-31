@@ -1,18 +1,10 @@
 // Live staging-only synthetic test. Never run against production. Creates then deletes five test accounts and only their fixture records.
 import assert from "node:assert/strict";
-import {readFileSync} from "node:fs";
 import {execFileSync} from "node:child_process";
 import {randomUUID,randomBytes,createHash} from "node:crypto";
-import {parseEnv} from "node:util";
-import {stagingEnvironment} from "./build-firebase-staging.mjs";
-const project="medical-elites-lms-staging", run="smoke_"+randomUUID().replaceAll("-","");
-assert.deepEqual(process.argv.slice(2), ["--project",project,"--confirm-synthetic-writes",project], "Explicit staging fixture authorization is required");
-const env=stagingEnvironment(parseEnv(readFileSync(".env.staging.local","utf8")),project);
-assert.equal(env.VITE_FIREBASE_PROJECT_ID,project);
-assert.equal(execFileSync("gcloud",["config","get-value","project"],{encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim(),project);
-assert.equal(env.VITE_FIREBASE_AUTH_DOMAIN,project+".firebaseapp.com");
-assert([project+".firebasestorage.app",project+".appspot.com"].includes(env.VITE_FIREBASE_STORAGE_BUCKET));
-const key=env.VITE_FIREBASE_API_KEY, admin=execFileSync("gcloud",["auth","print-access-token","--project",project],{encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();
+import {stagingClient} from "./examination-staging-client.mjs";
+const {projectId:project,apiKey:key}=stagingClient(process.argv.slice(2)), run="smoke_"+randomUUID().replaceAll("-","");
+const admin=execFileSync("gcloud",["auth","print-access-token","--project",project],{encoding:"utf8",stdio:["ignore","pipe","ignore"]}).trim();
 const root="https://firestore.googleapis.com/v1/projects/"+project+"/databases/(default)/documents";
 const accounts=[], docs=new Set(); let passed=0, failures=0, code=0;
 function ok(label){passed++;console.log("PASS",label)}
@@ -64,7 +56,9 @@ try {
  console.log("WAITING_FOR_REAL_SCHEDULER");
  let archived;const stop=Date.now()+155000;
  while(Date.now()<stop){await new Promise(r=>setTimeout(r,10000));const res=await req(root+"/examinationSubmissions/"+eid,"GET",undefined,admin);if(res.status===200){archived=res.body.fields;break}}
- assert(archived,"scheduled expiry did not create submission");assert.equal(archived.integrityEvent.stringValue,"deadline");assert.equal(archived.integrityEventSource.stringValue,"server");ok("real scheduler auto-submits saved answers after expiry");
+ assert(archived,"scheduled expiry did not create submission");assert.equal(archived.integrityEvent.stringValue,"deadline");assert.equal(archived.integrityEventSource.stringValue,"server");
+ assert.equal(archived.answersJson?.mapValue?.fields?.[e.questions[0].answerKey]?.stringValue,"A","scheduler lost the saved answer");
+ ok("real scheduler auto-submits saved answers after expiry");
  await denied(learner,"saveFormalExaminationAnswers",{examinationId:expiry,sessionId:e.sessionId,answers:{[e.questions[0].answerKey]:"B"}},"expired answer save rejected",400);
 } catch(e){code=1;console.log("TEST_FAILED",e.message)} finally {
  for(const u of accounts){try{const res=await req(root+":runQuery","POST",{structuredQuery:{from:[{collectionId:"functionRateLimits"}],where:{fieldFilter:{field:{fieldPath:"uid"},op:"EQUAL",value:{stringValue:u.uid}}}}},admin);if(res.status===200&&Array.isArray(res.body)){for(const item of res.body)if(item.document?.name)docs.add(item.document.name.split("/documents/")[1])}else failures++}catch{failures++}}

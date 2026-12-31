@@ -92,8 +92,15 @@ export function AuthProvider({ children }: AuthProviderProps) {
 
   useEffect(() => {
     let unsubscribeProfile: (() => void) | null = null;
+    let previousUid = auth.currentUser?.uid;
 
     const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+      // Keep guest deep links on initial load, but discard the outgoing
+      // account's saved destination on sign-out or an account switch.
+      if (previousUid && previousUid !== user?.uid) {
+        sessionStorage.removeItem("redirectAfterLogin");
+      }
+      previousUid = user?.uid;
       unsubscribeProfile?.();
       unsubscribeProfile = null;
       setCurrentUser(user);
