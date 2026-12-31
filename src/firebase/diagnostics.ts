@@ -57,9 +57,9 @@ export async function runCoreDiagnostics(): Promise<DiagnosticCheck[]> {
     timedCheck("storage", "Firebase Storage", async () => {
       const bucket = storage.app.options.storageBucket;
       return {
-        status: bucket ? "healthy" : "warning",
+        status: "warning",
         detail: bucket
-          ? `Storage configured for ${bucket}. File-level access is verified during uploads and previews.`
+          ? `Storage configured for ${bucket}. Configuration only; file-level access has not been checked.`
           : "No Firebase Storage bucket is configured.",
       };
     }),
@@ -93,10 +93,10 @@ export async function runMediDiagnostic(): Promise<DiagnosticCheck> {
     });
 
     return {
-      status: response.text ? "healthy" : "warning",
-      detail: response.text
-        ? `Medi responded successfully using ${response.model || "the configured model"}.`
-        : "Medi responded without content.",
+      status: response.text?.trim() === "MEDI_OK" ? "healthy" : "warning",
+      detail: response.text?.trim() === "MEDI_OK"
+        ? `Medi returned the expected health response using ${response.model || "the configured model"}.`
+        : "Medi did not return the expected health response.",
     };
   });
 }
