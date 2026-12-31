@@ -105,7 +105,7 @@ export default function MarketplaceOrdersPage() {
     <div className="min-h-screen bg-slate-50">
       <main className="mx-auto max-w-5xl px-4 py-10">
         <div className="flex items-center gap-3">
-          <PackageCheck className="text-cyan-700" />
+          <PackageCheck className="text-brand-link" />
           <h1 className="text-3xl font-black">My marketplace orders</h1>
         </div>
         <div className="mt-4 flex flex-wrap gap-2">
@@ -120,7 +120,7 @@ export default function MarketplaceOrdersPage() {
                 ? "border-emerald-200 bg-emerald-50 text-emerald-900"
                 : reconciliationState === "failed"
                   ? "border-red-200 bg-red-50 text-red-900"
-                  : "border-cyan-200 bg-cyan-50 text-cyan-900"
+                  : "border-brand-border bg-brand-soft text-cyan-900"
             }`}
           >
             <div className="flex items-start gap-3">
