@@ -16,7 +16,7 @@ export type MarketplaceCheckoutInput = {
 
 export type TutorProductCheckoutInput = {
   productId: string;
-  paymentMethod?: "card" | "mobile_money";
+  paymentMethod: "card" | "mobile_money";
   phoneNumber?: string;
   returnUrl: string;
   idempotencyKey: string;
