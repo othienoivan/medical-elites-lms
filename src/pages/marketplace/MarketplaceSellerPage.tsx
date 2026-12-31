@@ -120,7 +120,7 @@ export default function MarketplaceSellerPage() {
         <Store className="mx-auto text-slate-400" size={48} />
         <h1 className="mt-5 text-2xl font-black text-slate-900">Store unavailable</h1>
         <p className="mt-2 text-slate-600">{error || "This tutor storefront is not available."}</p>
-        <Link className="mt-6 inline-flex rounded-xl bg-cyan-700 px-5 py-3 font-bold text-white" to="/marketplace">
+        <Link className="mt-6 inline-flex rounded-xl bg-brand-primary px-5 py-3 font-bold text-brand-on-primary" to="/marketplace">
           Return to marketplace
         </Link>
       </div>
@@ -129,12 +129,12 @@ export default function MarketplaceSellerPage() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <header className="relative overflow-hidden bg-slate-950 text-white">
+      <header className="relative overflow-hidden border-b-4 border-brand-gold bg-brand-secondary text-white">
         {seller.bannerUrl && <img src={seller.bannerUrl} alt="" className="absolute inset-0 h-full w-full object-cover opacity-20" />}
-        <div className="mx-auto max-w-6xl px-4 py-12 sm:py-16">
+        <div className="relative mx-auto max-w-6xl px-4 py-12 sm:py-16">
           <div className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex flex-col gap-5 sm:flex-row sm:items-center">
-              <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-3xl bg-cyan-100 text-cyan-800">
+              <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-3xl bg-brand-soft text-brand-link">
                 {seller.photoUrl ? (
                   <img src={seller.photoUrl} alt={seller.displayName} className="h-full w-full object-cover" />
                 ) : (
@@ -144,9 +144,9 @@ export default function MarketplaceSellerPage() {
               <div>
                 <div className="flex flex-wrap items-center gap-2">
                   <h1 className="text-3xl font-black sm:text-4xl">{seller.displayName}</h1>
-                  {seller.verified && <ShieldCheck className="text-cyan-300" aria-label="Verified tutor" />}
+                  {seller.verified && <ShieldCheck className="text-white/80" aria-label="Verified tutor" />}
                 </div>
-                {seller.headline && <p className="mt-2 font-semibold text-cyan-200">{seller.headline}</p>}
+                {seller.headline && <p className="mt-2 font-semibold text-white/85">{seller.headline}</p>}
                 <p className="mt-1 text-slate-300">{seller.institutionName || "Independent tutor"}</p>
                 <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-sm text-slate-200">
                   <span className="flex items-center gap-2">
@@ -178,12 +178,12 @@ export default function MarketplaceSellerPage() {
 
       <main className="mx-auto max-w-6xl space-y-10 px-4 py-10">
         {currentUser?.uid === seller.ownerUid && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-cyan-200 bg-cyan-50 p-4">
-            <div><p className="font-black text-cyan-950">Store owner preview</p><p className="text-sm text-cyan-800">Only you can see these management controls.</p></div>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-brand-border bg-brand-soft p-4">
+            <div><p className="font-black text-brand-navy">Store owner preview</p><p className="text-sm text-brand-link">Only you can see these management controls.</p></div>
             <div className="flex flex-wrap gap-2">
-              <Link to="/tutor/commerce/storefront" className="rounded-xl bg-cyan-700 px-4 py-2.5 font-bold text-white">Edit storefront</Link>
-              <Link to="/tutor/commerce/products" className="rounded-xl border border-cyan-300 bg-white px-4 py-2.5 font-bold text-cyan-800">Manage products</Link>
-              <Link to="/marketplace/seller-analytics" className="rounded-xl border border-cyan-300 bg-white px-4 py-2.5 font-bold text-cyan-800">Analytics</Link>
+              <Link to="/tutor/commerce/storefront" className="rounded-xl bg-brand-primary px-4 py-2.5 font-bold text-brand-on-primary">Edit storefront</Link>
+              <Link to="/tutor/commerce/products" className="rounded-xl border border-brand-border bg-white px-4 py-2.5 font-bold text-brand-link">Manage products</Link>
+              <Link to="/marketplace/seller-analytics" className="rounded-xl border border-brand-border bg-white px-4 py-2.5 font-bold text-brand-link">Analytics</Link>
             </div>
           </div>
         )}
@@ -202,17 +202,17 @@ export default function MarketplaceSellerPage() {
                 >
                   <div className="flex h-40 items-center justify-center bg-slate-100">
                     {product.thumbnailUrl ? (
-                      <img src={product.thumbnailUrl} alt={product.title} className="h-full w-full object-cover" />
+                      <img src={product.thumbnailUrl} loading="lazy" alt={product.title} className="h-full w-full object-cover" />
                     ) : (
                       <BookOpen className="text-slate-400" size={42} />
                     )}
                   </div>
                   <div className="p-5">
-                    <span className="text-xs font-black uppercase tracking-wide text-cyan-700">
+                    <span className="text-xs font-black uppercase tracking-wide text-brand-link">
                       {TYPE_LABELS[product.type] ?? product.type.replaceAll("_", " ")}
                     </span>
                     <h3 className="mt-2 text-lg font-black text-slate-950">{product.title}</h3>
-                    <p className="mt-3 font-black text-cyan-800">{formatMoney(product)}</p>
+                    <p className="mt-3 font-black text-brand-link">{formatMoney(product)}</p>
                   </div>
                 </Link>
               ))}
@@ -263,27 +263,27 @@ export default function MarketplaceSellerPage() {
                 <Link
                   key={product.id}
                   to={`/marketplace/products/${product.id}`}
-                  className="group overflow-hidden rounded-2xl border bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-cyan-300 hover:shadow-md"
+                  className="group overflow-hidden rounded-2xl border bg-white shadow-sm transition hover:-translate-y-0.5 hover:border-brand-border hover:shadow-md"
                 >
                   <div className="flex h-44 items-center justify-center bg-slate-100">
                     {product.thumbnailUrl ? (
-                      <img src={product.thumbnailUrl} alt={product.title} className="h-full w-full object-cover" />
+                      <img src={product.thumbnailUrl} loading="lazy" alt={product.title} className="h-full w-full object-cover" />
                     ) : (
                       <BookOpen className="text-slate-400" size={42} />
                     )}
                   </div>
                   <div className="p-5">
                     <div className="flex items-start justify-between gap-3">
-                      <span className="text-xs font-black uppercase text-cyan-700">
+                      <span className="text-xs font-black uppercase text-brand-link">
                         {TYPE_LABELS[product.type] ?? product.type.replaceAll("_", " ")}
                       </span>
                       {product.featured && <span className="rounded-full bg-amber-100 px-2 py-1 text-[10px] font-black text-amber-800">FEATURED</span>}
                     </div>
-                    <h3 className="mt-2 text-xl font-black text-slate-950 group-hover:text-cyan-800">{product.title}</h3>
+                    <h3 className="mt-2 text-xl font-black text-slate-950 group-hover:text-brand-link">{product.title}</h3>
                     <p className="mt-2 line-clamp-2 text-sm text-slate-600">{product.shortDescription}</p>
                     <div className="mt-4 flex items-center justify-between gap-3">
                       <span className="font-black text-slate-950">{formatMoney(product)}</span>
-                      <span className="inline-flex items-center gap-1 text-sm font-bold text-cyan-700">
+                      <span className="inline-flex items-center gap-1 text-sm font-bold text-brand-link">
                         View <ExternalLink size={15} />
                       </span>
                     </div>

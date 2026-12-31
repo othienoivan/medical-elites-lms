@@ -30,10 +30,17 @@ function money(amount: number, currency: string) {
 
 export default function MarketplaceProductPage() {
   const { productId } = useParams();
+  const { currentUser } = useAuth();
+  return <ProductDetails key={JSON.stringify([productId, currentUser?.uid])} />;
+}
+
+function ProductDetails() {
+  const { productId } = useParams();
   const navigate = useNavigate();
   const { currentUser } = useAuth();
   const [product, setProduct] = useState<MarketplaceProduct | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [buying, setBuying] = useState(false);
   const [couponCode, setCouponCode] = useState("");
@@ -56,18 +63,16 @@ export default function MarketplaceProductPage() {
         setProduct(item);
 
         if (item?.status === "published") {
-          await MarketplaceIntelligenceService.recordView(
-            currentUser?.uid ?? null,
-            item.id,
-          );
-
-          const recommendations =
-            await MarketplaceIntelligenceService.listRecommendations(item);
-
-          if (!cancelled) {
-            setRelated(recommendations);
-          }
+          // Analytics are optional; a failed view or recommendation must not block product access.
+          void MarketplaceIntelligenceService.recordView(currentUser?.uid ?? null, item.id)
+            .catch(cause => console.warn("Marketplace view could not be recorded", cause));
+          void MarketplaceIntelligenceService.listRecommendations(item)
+            .then(recommendations => { if (!cancelled) setRelated(recommendations); })
+            .catch(cause => console.warn("Related resources could not be loaded", cause));
         }
+      } catch (cause) {
+        console.error("Unable to load marketplace product", cause);
+        if (!cancelled) setLoadError(true);
       } finally {
         if (!cancelled) {
           setLoading(false);
@@ -96,10 +101,11 @@ export default function MarketplaceProductPage() {
   if (!product || (product.status !== "published" && !isOwner)) {
     return (
       <div className="mx-auto max-w-3xl p-12 text-center">
-        <h1 className="text-3xl font-black">Product unavailable</h1>
+        <h1 className="text-3xl font-bold text-brand-navy">{loadError ? "Unable to load this resource" : "Product unavailable"}</h1>
+        {loadError && <p className="mt-3 text-slate-600">Please check your connection or return to the marketplace and try again.</p>}
         <Link
           to="/marketplace"
-          className="mt-4 inline-block text-cyan-700"
+          className="mt-4 inline-block text-brand-link"
         >
           Return to marketplace
         </Link>
@@ -179,14 +185,14 @@ export default function MarketplaceProductPage() {
 
   return (
     <div className="min-h-screen bg-slate-50">
-      <main className="mx-auto grid max-w-7xl gap-10 px-4 py-10 lg:grid-cols-[1fr_380px]">
+      <main className="mx-auto grid max-w-7xl gap-7 px-4 py-8 sm:px-6 lg:grid-cols-[minmax(0,1fr)_360px]">
         <section>
           {isOwner ? (
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-amber-950">
               <div>
                 <p className="font-black">Tutor preview</p>
                 <p className="text-sm">
-                  This product is currently <strong>{product.status}</strong>. Only you can view it until it is published.
+                  This product is currently <strong>{product.status}</strong>. {product.status === "published" ? "Buyers can view this published listing." : "This listing is not published."}
                 </p>
               </div>
               <Link
@@ -197,12 +203,12 @@ export default function MarketplaceProductPage() {
               </Link>
             </div>
           ) : (
-            <Link to="/marketplace" className="text-sm font-bold text-cyan-700">
+            <Link to="/marketplace" className="text-sm font-bold text-brand-link">
               ← Marketplace
             </Link>
           )}
 
-          <div className="mt-5 overflow-hidden rounded-3xl bg-gradient-to-br from-cyan-100 to-blue-100">
+          <div className="mt-5 overflow-hidden rounded-3xl bg-brand-soft">
             {product.thumbnailUrl ? (
               <img
                 src={product.thumbnailUrl}
@@ -211,16 +217,16 @@ export default function MarketplaceProductPage() {
               />
             ) : (
               <div className="flex aspect-video items-center justify-center">
-                <BookOpen size={72} className="text-cyan-700" />
+                <BookOpen size={72} className="text-brand-link" />
               </div>
             )}
           </div>
 
           <div className="mt-8">
-            <span className="rounded-full bg-cyan-100 px-3 py-1 text-xs font-black uppercase text-cyan-800">
+            <span className="rounded-full bg-brand-soft px-3 py-1 text-xs font-black uppercase text-brand-link">
               {product.type.replaceAll("_", " ")}
             </span>
-            <h1 className="mt-4 text-4xl font-black text-slate-950">
+            <h1 className="mt-4 text-3xl font-bold tracking-tight text-brand-navy sm:text-4xl">
               {product.title}
             </h1>
             <p className="mt-4 text-lg text-slate-600">
@@ -238,7 +244,7 @@ export default function MarketplaceProductPage() {
               <span>{product.salesCount} learners</span>
               <Link
                 to={`/marketplace/sellers/${product.sellerId}`}
-                className="flex items-center gap-1 font-bold text-cyan-700"
+                className="flex items-center gap-1 font-bold text-brand-link"
               >
                 <Store size={17} />
                 {product.sellerName}
@@ -282,13 +288,13 @@ export default function MarketplaceProductPage() {
                   <Link
                     key={item.id}
                     to={`/marketplace/products/${item.id}`}
-                    className="rounded-xl border p-4 hover:border-cyan-400"
+                    className="rounded-xl border p-4 hover:border-brand-primary"
                   >
                     <p className="font-black">{item.title}</p>
                     <p className="mt-2 text-sm text-slate-600">
                       {item.shortDescription}
                     </p>
-                    <p className="mt-3 font-bold text-cyan-700">
+                    <p className="mt-3 font-bold text-brand-link">
                       {money(item.price.amount, item.price.currency)}
                     </p>
                   </Link>
@@ -299,7 +305,7 @@ export default function MarketplaceProductPage() {
         </section>
 
         <aside>
-          <div className="sticky top-6 rounded-3xl border bg-white p-7 shadow-lg">
+          <div className="sticky top-6 rounded-2xl border border-slate-200 border-t-4 border-t-brand-gold bg-white p-5 shadow-sm sm:p-7">
             <p className="text-3xl font-black">
               {money(couponSummary?.totalAmount ?? product.price.amount, couponSummary?.currency ?? product.price.currency)}
             </p>
@@ -313,7 +319,7 @@ export default function MarketplaceProductPage() {
                 </div>
                 <Link
                   to={`/tutor/commerce/products/${product.id}/edit`}
-                  className="flex w-full items-center justify-center rounded-xl bg-cyan-700 px-5 py-4 font-black text-white"
+                  className="flex w-full items-center justify-center rounded-xl bg-brand-primary px-5 py-4 font-bold text-brand-on-primary"
                 >
                   Edit Product
                 </Link>
@@ -322,13 +328,13 @@ export default function MarketplaceProductPage() {
               <>
                 <div className="mt-5 rounded-xl bg-slate-50 p-3">
                   <label className="text-xs font-black uppercase text-slate-600">Coupon code</label>
-                  <div className="mt-2 flex gap-2"><input value={couponCode} onChange={(e)=>setCouponCode(e.target.value.toUpperCase())} className="min-w-0 flex-1 rounded-lg border bg-white px-3 py-2" placeholder="WELCOME10"/><button type="button" onClick={() => void handleApplyCoupon()} className="rounded-lg border border-cyan-700 px-3 py-2 text-sm font-black text-cyan-800">Apply</button></div>
+                  <div className="mt-2 flex gap-2"><input value={couponCode} onChange={(e)=>{setCouponCode(e.target.value.toUpperCase());setCouponSummary(null);setMessage(null);}} className="min-w-0 flex-1 rounded-lg border bg-white px-3 py-2" placeholder="Enter code" aria-label="Coupon code"/><button type="button" onClick={() => void handleApplyCoupon()} className="rounded-lg border border-brand-primary px-3 py-2 text-sm font-black text-brand-link">Apply</button></div>
                 </div>
                 <button
                   type="button"
                   disabled={buying}
                   onClick={() => void handleBuyNow()}
-                  className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-cyan-700 px-5 py-4 font-black text-white disabled:cursor-not-allowed disabled:opacity-60"
+                  className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-brand-primary px-5 py-4 font-bold text-brand-on-primary disabled:cursor-not-allowed disabled:opacity-60"
                 >
                   <ShoppingCart size={20} />
                   {buying ? "Opening secure checkout…" : "Buy now"}
@@ -337,7 +343,7 @@ export default function MarketplaceProductPage() {
                 <button
                   type="button"
                   onClick={() => void handleAddToCart()}
-                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-cyan-700 px-5 py-4 font-black text-cyan-800"
+                  className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl border border-brand-primary px-5 py-4 font-black text-brand-link"
                 >
                   <ShoppingCart size={20} />
                   Add to cart
@@ -355,7 +361,7 @@ export default function MarketplaceProductPage() {
             )}
 
             {message && (
-              <p className="mt-3 rounded-lg bg-cyan-50 p-3 text-sm font-bold text-cyan-800">
+              <p role="status" className="mt-3 rounded-lg bg-brand-soft p-3 text-sm font-bold text-brand-link">
                 {message}
               </p>
             )}
@@ -366,7 +372,7 @@ export default function MarketplaceProductPage() {
                 Secure Flutterwave commerce
               </p>
               <p className="flex items-center gap-2">
-                <Clock className="text-cyan-700" />
+                <Clock className="text-brand-link" />
                 {product.accessType.replaceAll("_", " ")} access
               </p>
             </div>
