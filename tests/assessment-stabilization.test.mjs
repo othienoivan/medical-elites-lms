@@ -26,7 +26,9 @@ test("question details route is registered", () => {
   assert.match(router, /path="\/tutor\/questions\/:questionId"/);
 });
 
-test("student quiz read is limited to published assignments", () => {
-  assert.match(rules, /resource\.data\.status == 'published'/);
-  assert.match(rules, /hasCourseUnitAssignment\(resource\.data\.courseUnitId\)/);
+test("student quiz catalogue is mediated by a trusted callable rather than raw quiz reads", () => {
+  assert.match(quizzes, /getStudentQuizCatalogue/);
+  const block = rules.slice(rules.indexOf("match /quizzes/"), rules.indexOf("match /examinations/"));
+  assert.match(block, /allow read: if isTutorOrAdmin\(\)/);
+  assert.doesNotMatch(block, /hasRole\('student'\)/);
 });

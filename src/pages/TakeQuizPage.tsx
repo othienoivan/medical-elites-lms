@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Flag, RotateCcw } from "lucide-react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useLocation } from "react-router-dom";
 
 import QuestionCard from "../components/quiz/QuestionCard";
 import QuestionPalette from "../components/quiz/QuestionPalette";
@@ -23,7 +23,7 @@ import useAuth from "../hooks/useAuth";
 import type { Question } from "../models/Question";
 import type { Quiz } from "../models/Quiz";
 import type { QuizAnswer } from "../models/QuizAttempt";
-import type { QuizAttemptUsage } from "../firebase/quizAttempts";
+import type { QuizAttemptUsage, SubmitQuizAttemptResponse } from "../firebase/quizAttempts";
 
 type StudentAnswer = {
   questionId: string;
@@ -33,6 +33,10 @@ type StudentAnswer = {
 export default function TakeQuizPage() {
   const { quizId } = useParams();
   const navigate = useNavigate();
+  const location = useLocation();
+  const accessPassword = typeof location.state?.accessPassword === "string" ? location.state.accessPassword : "";
+  const [loadError, setLoadError] = useState("");
+  const [submittedResult, setSubmittedResult] = useState<SubmitQuizAttemptResponse["result"] | null>(null);
   const { currentUser } = useAuth();
 
   const [linkedQuestions, setLinkedQuestions] = useState<Question[]>([]);
@@ -73,7 +77,7 @@ export default function TakeQuizPage() {
       try {
         setLoadingQuiz(true);
 
-        const assessmentPackage = await getStudentAssessmentPackage(quizId);
+        const assessmentPackage = await getStudentAssessmentPackage(quizId, { accessPassword });
         const data = assessmentPackage.quiz;
         const questions = Array.isArray(assessmentPackage.questions)
           ? assessmentPackage.questions
@@ -88,6 +92,7 @@ export default function TakeQuizPage() {
         }
       } catch (error) {
         console.error("Failed to load quiz:", error);
+        setLoadError(error instanceof Error ? error.message : "Unable to open assessment.");
       } finally {
         setLoadingQuiz(false);
         setQuestionsLoading(false);
@@ -95,7 +100,7 @@ export default function TakeQuizPage() {
     }
 
     loadQuiz();
-  }, [quizId]);
+  }, [quizId, accessPassword]);
 
   useEffect(() => {
     async function loadAttemptUsage() {
@@ -278,38 +283,9 @@ export default function TakeQuizPage() {
 
   const currentQuestion = quizQuestions[currentIndex];
 
-  const markedAnswers = useMemo<QuizAnswer[]>(() => {
-    return quizQuestions.map((item) => {
-      const answer = answers.find(
-        (studentAnswer) => studentAnswer.questionId === item.question.id
-      );
-
-      const isCorrect = answer
-        ? checkAnswer(item.question, answer.answer)
-        : false;
-
-      return {
-        questionId: item.question.id,
-        selectedOptionId: answer?.answer,
-        textAnswer: answer?.answer,
-        isCorrect,
-        marksAwarded: isCorrect ? item.ref.marks : 0,
-      };
-    });
-  }, [answers, quizQuestions]);
-
-  const score = markedAnswers.reduce(
-    (sum, answer) => sum + answer.marksAwarded,
-    0
-  );
-
-  const totalMarks =
-    quiz?.totalMarks ||
-    quizQuestions.reduce((sum, item) => sum + item.ref.marks, 0);
-
-  const percentage = totalMarks > 0 ? Math.round((score / totalMarks) * 100) : 0;
-
-  const passed = quiz ? percentage >= quiz.passMark : false;
+  const submittedAnswers = submittedResult?.answers ?? [];
+  const totalMarks = submittedResult?.totalMarks ?? quizQuestions.reduce((sum, item) => sum + item.ref.marks, 0);
+  const answersToSubmit: QuizAnswer[] = answers.map(item => ({ questionId: item.questionId, selectedOptionId: item.answer, textAnswer: item.answer, marksAwarded: 0 }));
 
   const answeredIndexes = quizQuestions
     .map((item, index) => (isAnswered(item.question.id) ? index : -1))
@@ -369,20 +345,6 @@ export default function TakeQuizPage() {
     );
   }
 
-  function checkAnswer(question: Question, answer: string) {
-    const correctAnswer = question.correctAnswer?.trim().toLowerCase() || "";
-    const selectedAnswer = answer.trim().toLowerCase();
-
-    const selectedOption = question.options?.find(
-      (option) => option.label.toLowerCase() === selectedAnswer
-    );
-
-    return (
-      selectedAnswer === correctAnswer ||
-      selectedOption?.text.trim().toLowerCase() === correctAnswer
-    );
-  }
-
   async function requestExtraAttempt() {
     if (!quiz) return;
     try {
@@ -435,15 +397,17 @@ export default function TakeQuizPage() {
         startedAt,
         submittedAt: new Date(),
         durationSeconds,
-        answers: markedAnswers,
-        score,
-        totalMarks,
-        percentage,
-        passed,
+        answers: answersToSubmit,
+        accessPassword,
+        score: 0,
+        totalMarks: 0,
+        percentage: 0,
+        passed: false,
         completed: true,
       });
 
       setAttemptUsage(submissionResult);
+      setSubmittedResult(submissionResult.result);
       if (submissionResult.aiMarking?.aiMarked) {
         setAiFinalResult(submissionResult.aiMarking);
       }
@@ -468,7 +432,7 @@ export default function TakeQuizPage() {
         console.warn("Attempt saved, but fullscreen exit failed:", fullscreenError);
       }
 
-      const finalPassed = submissionResult.aiMarking?.passed ?? passed;
+      const finalPassed = submissionResult.aiMarking?.passed ?? submissionResult.hasPassed ?? false;
       const progressionAllowed = finalPassed || quiz.requiresPassForProgression === false;
       setSubmitted(true);
       if (progressionAllowed) {
@@ -515,7 +479,7 @@ export default function TakeQuizPage() {
     return (
       <main className="min-h-screen bg-slate-100 p-8">
         <div className="mx-auto max-w-5xl">
-          <Card>Quiz not found.</Card>
+          <Card>{loadError || "Quiz not found."}<Button onClick={() => navigate(`/assessments/quizzes/${quizId}`)}>Back to assessment entry</Button></Card>
         </div>
       </main>
     );
@@ -560,9 +524,9 @@ export default function TakeQuizPage() {
     );
   }
 
-  const displayedScore = aiFinalResult?.finalScore ?? score;
-  const displayedPercentage = aiFinalResult?.finalPercentage ?? percentage;
-  const displayedPassed = aiFinalResult?.passed ?? passed;
+  const displayedScore = aiFinalResult?.finalScore ?? submittedResult?.score ?? 0;
+  const displayedPercentage = aiFinalResult?.finalPercentage ?? submittedResult?.percentage ?? 0;
+  const displayedPassed = aiFinalResult?.passed ?? submittedResult?.passed ?? false;
 
   if (submitted && !reviewMode) {
     return (
@@ -573,7 +537,7 @@ export default function TakeQuizPage() {
               Quiz Submitted
             </h1>
 
-            <p className="mt-4 text-6xl font-bold text-blue-700">
+            {submittedResult?.feedbackAvailable ? <><p className="mt-4 text-6xl font-bold text-blue-700">
               {displayedPercentage}%
             </p>
 
@@ -586,10 +550,10 @@ export default function TakeQuizPage() {
                 displayedPassed ? "text-green-700" : "text-red-700"
               }`}
             >
-              {displayedPassed ? "Passed" : "Not Passed"}
-            </p>
+              {(aiFinalResult?.needsTutorReview ?? submittedResult?.needsTutorReview) ? "Awaiting marking / tutor review" : displayedPassed ? "Passed" : "Not Passed"}
+            </p></> : <p className="mt-4">Your result will be available after tutor release.</p>}
 
-            {aiFinalResult && (
+            {aiFinalResult && submittedResult?.feedbackAvailable && (
               <div className="mt-5 rounded-2xl border border-blue-200 bg-blue-50 p-4 text-left text-sm text-blue-900">
                 <strong>AI-assisted marking was applied to essay/short-answer responses.</strong>
                 <p className="mt-1">
@@ -604,8 +568,7 @@ export default function TakeQuizPage() {
               <p>Answered: {answers.length}</p>
               <p>Unanswered: {quizQuestions.length - answers.length}</p>
               <p>Flagged: {flaggedQuestions.length}</p>
-              <p>Correct: {markedAnswers.filter((answer) => answer.isCorrect).length}</p>
-              <p>Needs review: {markedAnswers.filter((answer) => !answer.isCorrect).length}</p>
+              {submittedResult?.feedbackAvailable && <p>Correct objective responses: {submittedAnswers.filter((answer) => answer.isCorrect).length}</p>}
             </div>
 
             <div className="mt-8 flex flex-wrap justify-center gap-3">
@@ -613,11 +576,9 @@ export default function TakeQuizPage() {
                 Back to Assessments
               </Button>
 
-              <Button variant="outline" onClick={() => setReviewMode(true)}>
-                Review Answers
-              </Button>
+              {submittedResult?.feedbackAvailable && <Button variant="outline" onClick={() => setReviewMode(true)}>Review Answers</Button>}
               {!displayedPassed && attemptUsage?.masteryRetakesEnabled && (
-                <Button onClick={() => window.location.reload()}>
+                <Button onClick={() => navigate(`/assessments/quizzes/${quiz.id}`)}>
                   Try Again to Reach the Pass Mark
                 </Button>
               )}
@@ -718,14 +679,11 @@ export default function TakeQuizPage() {
                 disabled={submitted}
               />
 
-              {submitted && reviewMode && (
+              {submitted && reviewMode && submittedResult?.feedbackAvailable && (
                 <ReviewFeedback
-                  question={currentQuestion.question}
+                  subjective={["essay", "short-answer"].includes(currentQuestion.question.type)}
                   selectedAnswer={getAnswer(currentQuestion.question.id)}
-                  isCorrect={checkAnswer(
-                    currentQuestion.question,
-                    getAnswer(currentQuestion.question.id)
-                  )}
+                  isCorrect={submittedAnswers.find(item => item.questionId === currentQuestion.question.id)?.isCorrect === true}
                 />
               )}
 
@@ -806,11 +764,11 @@ export default function TakeQuizPage() {
 }
 
 function ReviewFeedback({
-  question,
+  subjective,
   selectedAnswer,
   isCorrect,
 }: {
-  question: Question;
+  subjective: boolean;
   selectedAnswer: string;
   isCorrect: boolean;
 }) {
@@ -821,7 +779,7 @@ function ReviewFeedback({
       }`}
     >
       <p className={`font-bold ${isCorrect ? "text-green-700" : "text-red-700"}`}>
-        {isCorrect ? "Correct" : "Incorrect"}
+        {subjective ? "Submitted for marking" : isCorrect ? "Correct" : "Incorrect"}
       </p>
 
       <p className="mt-2 text-sm text-slate-700">
@@ -831,16 +789,7 @@ function ReviewFeedback({
         </span>
       </p>
 
-      <p className="mt-1 text-sm text-slate-700">
-        Correct answer:{" "}
-        <span className="font-semibold">{question.correctAnswer}</span>
-      </p>
-
-      {question.explanation && (
-        <p className="mt-3 text-sm leading-6 text-slate-700">
-          {question.explanation}
-        </p>
-      )}
+      <p className="mt-2 text-sm text-slate-600">Model answers are not disclosed during assessment review.</p>
     </div>
   );
 }

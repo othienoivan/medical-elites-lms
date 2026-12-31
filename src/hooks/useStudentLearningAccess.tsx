@@ -36,8 +36,10 @@ async function runEnrollmentQuery(
 }
 
 function isActiveEnrollment(item: Enrollment): boolean {
+  if (item.approvalStatus && item.approvalStatus !== "approved") return false;
+  if (["inactive", "withdrawn", "transferred", "deferred", "rejected", "pending", "suspended", "deleted", "expired", "revoked"].includes(item.status)) return false;
   return ["active", "approved", "enrolled", "accepted", "completed"].includes(item.status)
-    || item.approvalStatus === "approved";
+    || (!item.status && item.approvalStatus === "approved");
 }
 
 export default function useStudentLearningAccess() {

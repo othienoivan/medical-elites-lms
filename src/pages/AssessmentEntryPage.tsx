@@ -39,7 +39,7 @@ export default function AssessmentEntryPage() {
       try {
         setLoading(true);
 
-        const { quiz: quizData } = await getStudentAssessmentPackage(quizId);
+        const { quiz: quizData } = await getStudentAssessmentPackage(quizId, { metadataOnly: true });
         setQuiz(quizData);
 
         if (currentUser) {
@@ -74,12 +74,12 @@ export default function AssessmentEntryPage() {
   );
 
   const hasPassed = Boolean(quiz && completedAttempts.some((attempt) =>
-    Number(attempt.finalPercentage ?? attempt.percentage ?? 0) >= Number(quiz.passMark ?? 50)
+    attempt.markingPending !== true && Number(attempt.finalPercentage ?? attempt.percentage ?? 0) >= Number(quiz.passMark ?? 50)
   ));
   const masteryRetakesEnabled = Boolean(quiz?.allowRetakesUntilPass && quiz.requiresPassForProgression !== false);
   const canMasteryRetake = masteryRetakesEnabled && !hasPassed;
 
-  function handleStart() {
+  async function handleStart() {
     if (!quiz) return;
 
     setError("");
@@ -113,8 +113,8 @@ export default function AssessmentEntryPage() {
       return;
     }
 
-    if (quiz.requiresPassword && password.trim() !== quiz.accessPassword) {
-      setError("Incorrect password.");
+    if (quiz.requiresPassword && !password.trim()) {
+      setError("Enter the assessment password.");
       return;
     }
 
@@ -123,7 +123,12 @@ export default function AssessmentEntryPage() {
       return;
     }
 
-    navigate(`/assessments/quizzes/${quiz.id}/take`);
+    try {
+      if (quiz.requiresPassword) await getStudentAssessmentPackage(quiz.id, { accessPassword: password.trim() });
+      navigate(`/assessments/quizzes/${quiz.id}/take`, { state: { accessPassword: password.trim() } });
+    } catch (error) {
+      setError(error instanceof Error ? error.message : "Unable to start assessment.");
+    }
   }
 
   if (loading) {

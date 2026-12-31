@@ -1,4 +1,4 @@
-﻿import { httpsCallable } from "firebase/functions";
+import { httpsCallable } from "firebase/functions";
 
 import { functions } from "../config/firebase";
 import type { Question } from "../models/Question";
@@ -10,14 +10,14 @@ export interface StudentAssessmentPackage {
 }
 
 export async function getStudentAssessmentPackage(
-  quizId: string
+  quizId: string, options: { metadataOnly?: boolean; accessPassword?: string } = {}
 ): Promise<StudentAssessmentPackage> {
   const callable = httpsCallable<
-    { quizId: string },
+    { quizId: string; metadataOnly?: boolean; accessPassword?: string },
     StudentAssessmentPackage
   >(functions, "getStudentAssessmentPackage");
 
-  const result = await callable({ quizId });
+  const result = await callable({ quizId, ...options });
 
   return {
     quiz: result.data.quiz,

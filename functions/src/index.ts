@@ -8,6 +8,8 @@ import { onObjectDeleted, onObjectFinalized } from "firebase-functions/v2/storag
 import { defineSecret } from "firebase-functions/params";
 import { createHash, createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { marketplacePublicationTransition, matchesMarketplaceCourseOwner, type PublicationAction } from "./marketplacePublicationPolicy";
+import { registrationApproval, registrationOwner, preserveCanonical } from "./registrationPolicy";
+import { gradeQuiz, studentQuizProjection, studentQuestionProjection, enrollmentGrantsAccess, questionBelongsToQuiz } from "./quizIntegrity";
 import { lessonNoteAccess } from "./lessonNoteAccess";
 import { completeMediRequest, mediUsage } from "./ai/gateway";
 import { academicInstruction } from "./ai/academicPrompts";
@@ -1782,6 +1784,7 @@ export const reviewMarketplaceSellerVerification = onCall(
 
 type QuizAttemptSubmission = {
   quizId?: unknown;
+  accessPassword?: unknown;
   quizTitle?: unknown;
   answers?: unknown;
   score?: unknown;
@@ -1859,6 +1862,47 @@ function activeEnrollmentStatus(value: unknown): boolean {
   return ["active", "approved", "enrolled", "accepted", "completed"].includes(status);
 }
 
+async function learnerCourseIds(uid: string, tx?: FirebaseFirestore.Transaction): Promise<Set<string>> {
+  const docGet = (ref: FirebaseFirestore.DocumentReference) => tx ? tx.get(ref) : ref.get();
+  const queryGet = (ref: FirebaseFirestore.Query) => tx ? tx.get(ref) : ref.get();
+  const [user, student, legacyStudents, byUser, byAuth, claims, purchases] = await Promise.all([
+    docGet(db.collection("users").doc(uid)),
+    docGet(db.collection("students").doc(uid)),
+    queryGet(db.collection("students").where("authUid", "==", uid)),
+    queryGet(db.collection("enrollments").where("userId", "==", uid)),
+    queryGet(db.collection("enrollments").where("studentAuthUid", "==", uid)),
+    queryGet(db.collection("registrationLinkEnrollments").where("studentAuthUid", "==", uid)),
+    queryGet(db.collection("marketplaceCourseAccess").where("customerUid", "==", uid)),
+  ]);
+  const assigned = new Set<string>();
+  const add = (data: Record<string, unknown>, target = assigned) => {
+    for (const key of ["courseUnitId", "courseId"]) if (typeof data[key] === "string" && data[key]) target.add(data[key] as string);
+    for (const key of ["assignedCourseUnitIds", "courseUnitIds", "courseIds"]) if (Array.isArray(data[key])) for (const item of data[key] as unknown[]) if (typeof item === "string" && item) target.add(item);
+  };
+  if (user.exists) add(user.data() ?? {});
+  for (const item of [student, ...legacyStudents.docs]) {
+    if (item.exists && !["deferred", "inactive", "withdrawn", "suspended"].includes(String(item.get("status") ?? "").toLowerCase())) add(item.data() ?? {});
+  }
+  const studentIds = new Set([uid, ...legacyStudents.docs.map(item => item.id)]);
+  const byStudents = await Promise.all([...studentIds].map(id => queryGet(db.collection("enrollments").where("studentId", "==", id))));
+  const blocked = new Set<string>();
+  const verified = new Set<string>();
+  for (const item of claims.docs) {
+    if (item.get("approvalStatus") === "approved") add(item.data(), verified);
+    else add(item.data(), blocked);
+  }
+  // Legacy pending claims previously polluted profile assignments. A separate
+  // active enrollment or purchase is independent evidence and preserves access.
+  for (const snap of [byUser, byAuth, ...byStudents]) for (const item of snap.docs) {
+    if (enrollmentGrantsAccess(item.data())) add(item.data(), verified);
+    else add(item.data(), blocked);
+  }
+  for (const item of purchases.docs) if (item.get("status") === "active") add(item.data(), verified);
+  for (const id of blocked) assigned.delete(id);
+  for (const id of verified) assigned.add(id);
+  return assigned;
+}
+
 async function userHasCourseAccess(uid: string, courseUnitId: string): Promise<boolean> {
   if (!courseUnitId) return false;
   const [user, student, byUser, byAuth, byStudent] = await Promise.all([
@@ -1891,6 +1935,24 @@ async function userHasCourseAccess(uid: string, courseUnitId: string): Promise<b
     }
   }
   return false;
+}
+
+
+async function quizCourseId(quiz: Record<string, unknown>, tx?: FirebaseFirestore.Transaction): Promise<string> {
+  const moduleId = asText(quiz.moduleId, 200);
+  if (!moduleId) return asText(quiz.courseUnitId ?? quiz.courseId, 200);
+  const ref = db.collection("modules").doc(moduleId);
+  const module = tx ? await tx.get(ref) : await ref.get();
+  const moduleCourse = asText(module.get("courseUnitId") ?? module.get("courseId"), 200);
+  const directCourse = asText(quiz.courseUnitId ?? quiz.courseId, 200);
+  if (moduleCourse && directCourse && moduleCourse !== directCourse) throw new HttpsError("failed-precondition", "This assessment has inconsistent course placement.");
+  return moduleCourse || directCourse;
+}
+function requireQuizOpen(quiz: Record<string, unknown>, password: unknown) {
+  if (quiz.status !== "published" || quiz.isArchived === true) throw new HttpsError("failed-precondition", "This assessment is not available.");
+  const date = (value: unknown) => value && typeof (value as {toMillis?: unknown}).toMillis === "function" ? (value as {toMillis: () => number}).toMillis() : value ? Date.parse(String(value)) : NaN;
+  if (date(quiz.availableFrom) > Date.now() || (date(quiz.availableUntil) < Date.now() && quiz.allowLateSubmission !== true)) throw new HttpsError("failed-precondition", "This assessment is outside its availability window.");
+  if (quiz.requiresPassword === true && (!asText(quiz.accessPassword, 500) || asText(password, 500) !== asText(quiz.accessPassword, 500))) throw new HttpsError("permission-denied", "Incorrect assessment password.");
 }
 
 function tutorOwnsLessonData(data: Record<string, unknown>, uid: string): boolean {
@@ -2122,11 +2184,12 @@ export const saveTutorAssessmentMarking = onCall(
       tutorRemarks: financeText(data.tutorRemarks, 4000),
       tutorMarkedAt: FieldValue.serverTimestamp(),
       aiNeedsTutorReview: false,
+      markingPending: false,
       passed: authoritativePassed,
       updatedAt: FieldValue.serverTimestamp(),
-      tutorUid: uid,
-      ownerUserId: uid,
-      createdByUid: uid,
+      tutorUid: attempt.get("tutorUid") || uid,
+      ownerUserId: attempt.get("ownerUserId") || uid,
+      createdByUid: attempt.get("createdByUid") || uid,
     };
     const wasReleased = attempt.get("released") === true;
     if (data.release === true) {
@@ -2231,11 +2294,17 @@ export const getStudentAssessmentAttemptReview = onCall(
     const quiz = quizId ? await db.collection("quizzes").doc(quizId).get() : null;
     if (!quiz?.exists) throw new HttpsError("not-found", "Quiz not found for this attempt.");
     const released = attempt.get("released") === true;
-    const instantFeedback = quiz.get("showFeedbackImmediately") !== false
-      || attempt.get("showFeedbackImmediatelyAtSubmission") === true;
+    if (attempt.get("completed") === false) throw new HttpsError("failed-precondition", "Submit the assessment before reviewing answers.");
+    const storedFeedbackPolicy = attempt.get("showFeedbackImmediatelyAtSubmission");
+    const instantFeedback = typeof storedFeedbackPolicy === "boolean" ? storedFeedbackPolicy : quiz.get("showFeedbackImmediately") !== false;
     const canReviewAnswers = released || instantFeedback;
-    const questionSnapshots = await loadTutorQuizQuestionSnapshots(quiz.data() ?? {});
-    const safeSnapshots = canReviewAnswers ? questionSnapshots : questionSnapshots.map((item) => ({
+    const submittedQuestionIds = new Set((Array.isArray(attempt.get("answers")) ? attempt.get("answers") as Array<Record<string, unknown>> : []).map(answer => financeText(answer.questionId, 180)));
+    const reviewQuiz = quiz.data() ?? {};
+    const reviewCourse = await quizCourseId(reviewQuiz);
+    const questionSnapshots = (await loadTutorQuizQuestionSnapshots(reviewQuiz)).filter(question => submittedQuestionIds.has(String(question.id)));
+    const safeIds = new Set((await Promise.all([...submittedQuestionIds].filter(id => id && !id.includes("/")).map(id => db.collection("questions").doc(id).get()))).filter(doc => doc.exists && questionBelongsToQuiz(doc.data() ?? {}, reviewQuiz, reviewCourse)).map(doc => doc.id));
+    const scopedSnapshots = questionSnapshots.filter(question => safeIds.has(String(question.id)));
+    const safeSnapshots = canReviewAnswers ? scopedSnapshots : scopedSnapshots.map((item) => ({
       ...item, correctAnswer: undefined, explanation: undefined,
     }));
     const serialized = serializeTutorAttempt(attempt) as Record<string, unknown>;
@@ -2400,7 +2469,7 @@ export const getStudentQuizAttemptUsage = onCall(
     const completedAttempts = attempts.docs.filter((item) => item.get("completed") !== false);
     const attemptsUsed = completedAttempts.length;
     const passMark = Math.max(0, Math.min(100, finiteNumber(quiz.get("passMark"), 50)));
-    const hasPassed = completedAttempts.some((item) => finiteNumber(item.get("finalPercentage") ?? item.get("percentage"), 0) >= passMark);
+    const hasPassed = completedAttempts.some((item) => item.get("markingPending") !== true && finiteNumber(item.get("finalPercentage") ?? item.get("percentage"), 0) >= passMark);
     const masteryRetakesEnabled = quiz.get("allowRetakesUntilPass") === true && quiz.get("requiresPassForProgression") !== false;
     const effectiveMaximum = masteryRetakesEnabled && !hasPassed
       ? Math.max(allowance.maximumAttempts, attemptsUsed + 1)
@@ -2821,7 +2890,7 @@ export const getStudentPostQuizDestination = onCall(
     const attempts = await db.collection("quizAttempts").where("studentId", "==", uid).where("quizId", "==", quizId).get();
     const completedAttempts = attempts.docs.filter((item) => item.get("completed") !== false);
     const hasPassed = completedAttempts.some((item) =>
-      finiteNumber(item.get("finalPercentage") ?? item.get("percentage"), 0) >= passMark
+      item.get("markingPending") !== true && finiteNumber(item.get("finalPercentage") ?? item.get("percentage"), 0) >= passMark
     );
     if (requiresPassForProgression && !hasPassed) {
       throw new HttpsError("failed-precondition", "The pass mark has not yet been attained.");
@@ -2879,7 +2948,7 @@ export const submitQuizAttempt = onCall(
     const authenticatedEmail = typeof request.auth.token.email === "string" ? request.auth.token.email : "";
     const data = (request.data ?? {}) as QuizAttemptSubmission;
     const quizId = asText(data.quizId, 200);
-    if (!quizId) {
+    if (!quizId || quizId.includes("/")) {
       throw new HttpsError("invalid-argument", "A quiz ID is required.");
     }
 
@@ -2888,6 +2957,7 @@ export const submitQuizAttempt = onCall(
       throw new HttpsError("permission-denied", "Only active students can submit quiz attempts.");
     }
 
+    await consumeRateLimit(uid, { scope: "quiz_submit", limit: 30, windowSeconds: 60 });
     const quizRef = db.doc(`quizzes/${quizId}`);
     const counterRef = db.doc(`quizAttemptCounters/${uid}_${quizId}`);
     const attemptRef = db.collection("quizAttempts").doc(randomUUID());
@@ -2902,6 +2972,21 @@ export const submitQuizAttempt = onCall(
       if (quiz.status !== "published") {
         throw new HttpsError("failed-precondition", "This quiz is not currently available.");
       }
+
+      requireQuizOpen(quiz, data.accessPassword);
+      const authorizedCourseId = await quizCourseId(quiz, transaction);
+      if (!authorizedCourseId || !(await learnerCourseIds(uid, transaction)).has(authorizedCourseId)) {
+        throw new HttpsError("permission-denied", "You are not enrolled in this course unit.");
+      }
+      const refs = Array.isArray(quiz.questions) ? quiz.questions : [];
+      if (!refs.length || refs.length > 300) throw new HttpsError("failed-precondition", "Invalid assessment question list.");
+      const questionIds = [...new Set(refs.map((ref: Record<string, unknown>) => asText(ref?.questionId, 200)))];
+      if (questionIds.some(id => !id || id.includes("/"))) throw new HttpsError("failed-precondition", "Invalid assessment question reference.");
+      const questionDocs = await Promise.all(questionIds.map(id => transaction.get(db.collection("questions").doc(id))));
+      const questions = new Map(questionDocs.filter(doc => doc.exists && questionBelongsToQuiz(doc.data() ?? {}, quiz, authorizedCourseId)).map(doc => [doc.id, doc.data() ?? {}]));
+      let graded: ReturnType<typeof gradeQuiz>;
+      try { graded = gradeQuiz(quiz, questions, data.answers); }
+      catch { throw new HttpsError("invalid-argument", "Invalid assessment answers or question configuration."); }
 
       const configuredAttempts = Math.floor(finiteNumber(quiz.attemptsAllowed, 1));
       const grantSnapshot = await transaction.get(quizAttemptGrantRef(uid, quizId));
@@ -2921,7 +3006,7 @@ export const submitQuizAttempt = onCall(
       const existingAttempts = completedAttemptDocs.length;
       const passMarkForMastery = Math.max(0, Math.min(100, finiteNumber(quiz.passMark, 50)));
       const masteryRetakesEnabled = quiz.allowRetakesUntilPass === true && quiz.requiresPassForProgression !== false;
-      const alreadyPassed = completedAttemptDocs.some((item) => finiteNumber(item.get("finalPercentage") ?? item.get("percentage"), 0) >= passMarkForMastery);
+      const alreadyPassed = completedAttemptDocs.some((item) => item.get("markingPending") !== true && finiteNumber(item.get("finalPercentage") ?? item.get("percentage"), 0) >= passMarkForMastery);
       const maximumAttempts = masteryRetakesEnabled && !alreadyPassed
         ? Math.max(baseMaximumAttempts, existingAttempts + 1)
         : baseMaximumAttempts;
@@ -2946,15 +3031,13 @@ export const submitQuizAttempt = onCall(
       }
 
       const nextUsed = attemptsUsed + 1;
-      const score = Math.max(0, finiteNumber(data.score));
-      const totalMarks = Math.max(0, finiteNumber(data.totalMarks, finiteNumber(quiz.totalMarks)));
-      const percentage = Math.max(0, Math.min(100, finiteNumber(data.percentage)));
+      const { score, totalMarks, percentage } = graded;
       const passMark = Math.max(0, Math.min(100, finiteNumber(quiz.passMark, 50)));
-      const passed = percentage >= passMark;
-      const lessonId = asText(quiz.lessonId ?? data.lessonId, 200);
-      const moduleId = asText(quiz.moduleId ?? data.moduleId, 200);
-      const courseUnitId = asText(quiz.courseUnitId ?? data.courseUnitId, 200);
-      const quizProgrammeId = asText(quiz.programmeId ?? data.programmeId, 200);
+      const passed = !graded.hasSubjective && percentage >= passMark;
+      const lessonId = asText(quiz.lessonId, 200);
+      const moduleId = asText(quiz.moduleId, 200);
+      const courseUnitId = authorizedCourseId;
+      const quizProgrammeId = asText(quiz.programmeId, 200);
       const quizTutorUid = asText(quiz.ownerUserId ?? quiz.createdByUid ?? quiz.tutorUid, 200);
 
       // Resolve the learner's approved registration-link/class context for this
@@ -2998,6 +3081,7 @@ export const submitQuizAttempt = onCall(
         for (const snapshot of enrollmentQueries) {
           for (const enrollmentDoc of snapshot.docs) {
             const enrollment = enrollmentDoc.data();
+            if (!enrollmentGrantsAccess(enrollment)) continue;
             const belongs = !courseUnitId
               || enrollment.courseId === courseUnitId
               || enrollment.courseUnitId === courseUnitId
@@ -3036,7 +3120,7 @@ export const submitQuizAttempt = onCall(
         startedAt: callableDate(data.startedAt),
         submittedAt: FieldValue.serverTimestamp(),
         durationSeconds: Math.max(0, Math.floor(finiteNumber(data.durationSeconds))),
-        answers: Array.isArray(data.answers) ? data.answers : [],
+        answers: graded.answers,
         score,
         totalMarks,
         percentage,
@@ -3047,6 +3131,7 @@ export const submitQuizAttempt = onCall(
         passMarkAtSubmission: passMark,
         passed,
         completed: true,
+        markingPending: graded.hasSubjective,
         attemptNumber: nextUsed,
         maximumAttempts,
         tutorRemarks: "",
@@ -3091,6 +3176,7 @@ export const submitQuizAttempt = onCall(
         attemptsRemaining: masteryRetakesEnabled && !passed ? 1 : Math.max(maximumAttempts - nextUsed, 0),
         masteryRetakesEnabled,
         hasPassed: passed,
+        result: { score, totalMarks, percentage, passed, needsTutorReview: graded.hasSubjective, feedbackAvailable: quiz.showFeedbackImmediately !== false, answers: quiz.showFeedbackImmediately !== false ? graded.answers : [] },
       };
     });
   },
@@ -3197,7 +3283,7 @@ export const completeLessonLearning = onCall(
       const passed = attempts.docs.some((item) => {
         const attempt = item.data();
         return attempt.completed !== false
-          && finiteNumber(attempt.finalPercentage ?? attempt.percentage, 0) >= requiredPassMark;
+          && attempt.markingPending !== true && finiteNumber(attempt.finalPercentage ?? attempt.percentage, 0) >= requiredPassMark;
       });
 
       if (!passed) {
@@ -3462,8 +3548,8 @@ export const aiMarkEssayAttempt = onCall(
     const finalScore = Math.max(0, Math.min(totalMarks, objectiveScore + manualScore));
     const finalPercentage = Math.round((finalScore / totalMarks) * 10000) / 100;
     const passMark = Math.max(0, Math.min(100, finiteNumber(quiz.passMark, 50)));
-    const passed = finalPercentage >= passMark;
-    const needsTutorReview = aiMarks.some((item) => item.needsTutorReview);
+    const needsTutorReview = aiMarks.length !== subjective.length || aiMarks.some((item) => item.needsTutorReview);
+    const passed = !needsTutorReview && finalPercentage >= passMark;
 
     await db.runTransaction(async transaction => {
       const current = await transaction.get(attemptRef);
@@ -3478,6 +3564,7 @@ export const aiMarkEssayAttempt = onCall(
       aiMarkingModel: completion.model,
       aiMarkingRequestId: completion.id,
       aiNeedsTutorReview: needsTutorReview,
+      markingPending: needsTutorReview,
       aiMarkedAt: FieldValue.serverTimestamp(),
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
@@ -3557,7 +3644,7 @@ export const completeModuleLearning = onCall(
           const requiredPassMark = quizPassMarks.get(attemptQuizId);
           return requiredPassMark !== undefined
             && attempt.completed !== false
-            && finiteNumber(attempt.finalPercentage ?? attempt.percentage, 0) >= requiredPassMark;
+            && attempt.markingPending !== true && finiteNumber(attempt.finalPercentage ?? attempt.percentage, 0) >= requiredPassMark;
         });
         if (!passed) {
           const requiredQuiz = quizzes.docs.find(
@@ -5704,215 +5791,148 @@ export const releaseTutorSharedContentAttempt = onCall(
  * A tutor may own links for several schools; claiming one must never remove a
  * learner's existing institution memberships. The link itself is the cohort.
  */
-export const claimRegistrationLinkTrusted = onCall(
-  { region: "us-central1", timeoutSeconds: 60, memory: "256MiB", enforceAppCheck: false },
-  async (request) => {
-    if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in before joining a registration link.");
-    const uid = request.auth.uid;
-    const code = financeText((request.data as { code?: unknown } | undefined)?.code, 180);
-    if (!code) throw new HttpsError("invalid-argument", "Registration link code is required.");
-
-    await consumeRateLimit(uid, { scope: "registration_link_claim", limit: 10, windowSeconds: 60 });
-
-    const userRef = db.collection("users").doc(uid);
-    const linkRef = db.collection("registrationLinks").doc(code);
-    const claimRef = db.collection("registrationLinkEnrollments").doc(`${code}_${uid}`);
-    const studentRef = db.collection("students").doc(uid);
-
-    const [userSnap, linkSnap, claimSnap, studentSnap] = await Promise.all([
-      userRef.get(), linkRef.get(), claimRef.get(), studentRef.get(),
-    ]);
-    if (!userSnap.exists || String(userSnap.get("role") ?? "") !== "student") {
-      throw new HttpsError("permission-denied", "Registration links can only be claimed by student accounts.");
+async function processRegistrationLink(input: { uid: string; code: string; reviewerUid?: string; decision?: "approved" | "rejected" }) {
+  const { uid, code, reviewerUid, decision } = input;
+  if (!code || code.includes("/") || !uid || uid.includes("/")) throw new HttpsError("invalid-argument", "Invalid registration link or learner.");
+  const userRef = db.collection("users").doc(uid);
+  const studentRef = db.collection("students").doc(uid);
+  const linkRef = db.collection("registrationLinks").doc(code);
+  const claimRef = db.collection("registrationLinkEnrollments").doc(`${code}_${uid}`);
+  return db.runTransaction(async transaction => {
+    const [user, student, link, claim] = await Promise.all([transaction.get(userRef), transaction.get(studentRef), transaction.get(linkRef), transaction.get(claimRef)]);
+    if (!user.exists || user.get("role") !== "student" || user.get("isActive") === false) throw new HttpsError("permission-denied", "An active student account is required.");
+    if (!link.exists) throw new HttpsError("not-found", "This registration link does not exist.");
+    const linkData = link.data() ?? {};
+    const creatorUid = financeText(linkData.createdByUid, 180);
+    if (!creatorUid) throw new HttpsError("failed-precondition", "Registration link owner is missing.");
+    const creator = await transaction.get(db.collection("users").doc(creatorUid));
+    const owner = registrationOwner(linkData, creator.data() ?? {}, creatorUid);
+    if (!owner) throw new HttpsError("permission-denied", "Registration link ownership is invalid.");
+    const { tutorOwned, tutorId: owningTutorId } = owner;
+    const ownerRole = tutorOwned ? "tutor" : "admin";
+    const linkInstitutionId = financeText(linkData.institutionId, 180);
+    const currentInstitutionId = financeText(user.get("institutionId"), 180);
+    if (reviewerUid && (reviewerUid !== creatorUid || !decision || !claim.exists || claim.get("studentAuthUid") !== uid)) throw new HttpsError("permission-denied", "Only the registration link owner can review this request.");
+    if (claim.exists && claim.get("studentAuthUid") !== uid) throw new HttpsError("permission-denied", "Invalid registration claim.");
+    const previous = claim.exists ? claim.get("approvalStatus") : undefined;
+    if (claim.exists && !["approved", "pending", "rejected"].includes(String(previous))) throw new HttpsError("failed-precondition", "This historical claim requires review.");
+    const conflict = !tutorOwned && Boolean(currentInstitutionId && linkInstitutionId && currentInstitutionId !== linkInstitutionId);
+    const approvalStatus = registrationApproval(previous, linkData.requiresApproval === true, conflict, decision);
+    const tutorTenantId = tutorOwned ? `tutor_${owningTutorId}` : "";
+    const response = { approvalStatus, tutorOwned, tutorId: owningTutorId || null, tenantId: approvalStatus === "approved" ? tutorTenantId || null : null };
+    if (reviewerUid && previous !== "pending") {
+      if (previous === decision) return response;
+      throw new HttpsError("failed-precondition", "Only pending requests can be reviewed.");
     }
-    if (!linkSnap.exists) throw new HttpsError("not-found", "This registration link does not exist.");
-    if (String(linkSnap.get("status") ?? "") !== "active") throw new HttpsError("failed-precondition", "This registration link is not active.");
-
-    const expiresAt = linkSnap.get("expiresAt");
-    const expiresAtDate = expiresAt && typeof expiresAt.toDate === "function" ? expiresAt.toDate() : expiresAt instanceof Date ? expiresAt : null;
-    if (expiresAtDate && expiresAtDate.getTime() < Date.now()) throw new HttpsError("failed-precondition", "This registration link has expired.");
-
-    const maximumRegistrations = Number(linkSnap.get("maximumRegistrations") ?? 0);
-    const registrationCount = Number(linkSnap.get("registrationCount") ?? 0);
-    if (!claimSnap.exists && maximumRegistrations > 0 && registrationCount >= maximumRegistrations) {
-      throw new HttpsError("resource-exhausted", "This registration link has reached its registration limit.");
+    if (claim.exists && previous === approvalStatus) return response;
+    if (approvalStatus !== "rejected") {
+      if (linkData.status !== "active") throw new HttpsError("failed-precondition", "This registration link is not active.");
+      const expires = link.get("expiresAt");
+      if (expires && typeof expires.toMillis === "function" && expires.toMillis() < Date.now() && !claim.exists) throw new HttpsError("failed-precondition", "This registration link has expired.");
     }
-
-    const ownerRole = String(linkSnap.get("ownerRole") ?? "");
-    const tutorOwned = ownerRole === "tutor";
-    const owningTutorId = tutorOwned
-      ? financeText(linkSnap.get("tutorId"), 180) || financeText(linkSnap.get("createdByUid"), 180)
-      : financeText(linkSnap.get("tutorId"), 180);
-    if (tutorOwned && !owningTutorId) throw new HttpsError("failed-precondition", "This tutor registration link has no tutor owner.");
-
-    const linkInstitutionId = financeText(linkSnap.get("institutionId"), 180);
-    const currentInstitutionId = financeText(userSnap.get("institutionId"), 180);
-    // Tutor-owned links can carry a school/class context without moving the
-    // student's canonical account between institutions. Only institution-owned
-    // links use institution conflict as an approval signal.
-    const conflictingInstitution = !tutorOwned && Boolean(currentInstitutionId && linkInstitutionId && currentInstitutionId !== linkInstitutionId);
-    const existingApprovalStatus = claimSnap.exists ? financeText(claimSnap.get("approvalStatus"), 30) : "";
-    const approvalStatus: "approved" | "pending" = existingApprovalStatus === "pending" || existingApprovalStatus === "approved"
-      ? existingApprovalStatus
-      : (linkSnap.get("requiresApproval") === true || conflictingInstitution ? "pending" : "approved");
-
-    const listOfStrings = (value: unknown): string[] => Array.isArray(value)
-      ? value.map((item) => financeText(item, 180)).filter(Boolean)
-      : [];
-    const currentTutorIds = listOfStrings(userSnap.get("linkedTutorIds"));
-    const currentProgrammeIds = listOfStrings(userSnap.get("programmeIds"));
-    const currentCourseUnitIds = listOfStrings(userSnap.get("assignedCourseUnitIds"));
-    const linkCourseUnitIds = listOfStrings(linkSnap.get("courseUnitIds"));
-    const linkModuleIds = listOfStrings(linkSnap.get("moduleIds"));
-    const linkedTutorIds = [...new Set([...(owningTutorId ? [owningTutorId] : []), ...currentTutorIds])];
-    const programmeId = financeText(linkSnap.get("programmeId"), 180);
-    const programmeIds = [...new Set([...(programmeId ? [programmeId] : []), ...currentProgrammeIds])];
-    const assignedCourseUnitIds = [...new Set([...currentCourseUnitIds, ...linkCourseUnitIds])];
-    const tutorTenantId = tutorOwned && owningTutorId ? `tutor_${owningTutorId}` : "";
-
-    await db.runTransaction(async (transaction) => {
-      const freshLink = await transaction.get(linkRef);
-      const freshClaim = await transaction.get(claimRef);
-      if (!freshLink.exists || String(freshLink.get("status") ?? "") !== "active") {
-        throw new HttpsError("failed-precondition", "This registration link is not active.");
-      }
-
-      if (!freshClaim.exists) {
-        transaction.set(claimRef, {
-          id: claimRef.id,
-          registrationLinkId: code,
-          registrationLinkCode: code,
-          studentAuthUid: uid,
-          studentEmail: String(userSnap.get("email") ?? request.auth?.token.email ?? "").trim().toLowerCase(),
-          studentName: String(userSnap.get("fullName") ?? "Student").trim(),
-          institutionId: linkInstitutionId || null,
-          institutionName: financeText(linkSnap.get("institutionName"), 240) || null,
-          tutorId: owningTutorId || null,
-          ownerRole,
-          ownershipMode: tutorOwned ? "tutor" : "institution",
-          registrationLinkName: financeText(linkSnap.get("name"), 240) || "Registration link",
-          programmeId: programmeId || null,
-          academicYear: financeText(linkSnap.get("academicYear"), 80) || null,
-          yearOfStudy: financeText(linkSnap.get("yearOfStudy"), 40) || null,
-          semester: financeText(linkSnap.get("semester"), 40) || null,
-          studentGroupId: financeText(linkSnap.get("studentGroupId"), 180) || code,
-          assessmentGroupId: financeText(linkSnap.get("assessmentGroupId"), 180) || financeText(linkSnap.get("studentGroupId"), 180) || code,
-          courseUnitIds: linkCourseUnitIds,
-          moduleIds: linkModuleIds,
-          approvalStatus,
-          joinedAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        });
-        transaction.update(linkRef, { registrationCount: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() });
-      }
-
-      const studentPayload: Record<string, unknown> = {
-        authUid: uid,
-        ownerUserId: tutorOwned ? owningTutorId : (studentSnap.get("ownerUserId") ?? owningTutorId ?? null),
-        createdByUid: tutorOwned ? owningTutorId : (studentSnap.get("createdByUid") ?? owningTutorId ?? null),
-        registeredByRole: tutorOwned ? "tutor" : ownerRole,
-        // A tutor-owned class link must not overwrite the student's canonical
-        // institution. The target school remains on the enrollment/cohort.
-        institutionId: tutorOwned ? (studentSnap.get("institutionId") ?? currentInstitutionId ?? null) : (linkInstitutionId || null),
-        assignedTutorIds: linkedTutorIds,
-        assignedCourseUnitIds,
-        onboardingSource: "registration-link",
-        registrationLinkId: code,
-        registrationLinkIds: FieldValue.arrayUnion(code),
-        studentGroupIds: FieldValue.arrayUnion(financeText(linkSnap.get("studentGroupId"), 180) || code),
-        email: String(userSnap.get("email") ?? request.auth?.token.email ?? "").trim(),
-        emailNormalized: String(userSnap.get("email") ?? request.auth?.token.email ?? "").trim().toLowerCase(),
-        fullName: String(userSnap.get("fullName") ?? "Student").trim(),
-        programmeId: programmeId || studentSnap.get("programmeId") || "",
-        programmeTitle: financeText(linkSnap.get("programmeTitle"), 240) || studentSnap.get("programmeTitle") || "",
-        academicYear: financeText(linkSnap.get("academicYear"), 80) || studentSnap.get("academicYear") || "",
-        yearOfStudy: financeText(linkSnap.get("yearOfStudy"), 40) || studentSnap.get("yearOfStudy") || "",
-        semester: financeText(linkSnap.get("semester"), 40) || studentSnap.get("semester") || "",
-        status: approvalStatus === "approved" ? "active" : "deferred",
-        identityLinkedAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      };
-      if (!studentSnap.exists) {
-        Object.assign(studentPayload, {
-          gender: "", dateOfBirth: "", nationalId: "", registrationNumber: "", studentNumber: uid,
-          intake: "", phone: "", guardianName: "", guardianPhone: "", emergencyContact: "", sponsor: "",
-          admissionDate: new Date().toISOString().slice(0, 10), createdAt: FieldValue.serverTimestamp(),
-        });
-      }
-      transaction.set(studentRef, studentPayload, { merge: true });
-
-      const userPayload: Record<string, unknown> = {
-        linkedTutorIds,
-        programmeIds,
-        assignedCourseUnitIds,
-        academicYear: financeText(linkSnap.get("academicYear"), 80) || userSnap.get("academicYear") || null,
-        yearOfStudy: financeText(linkSnap.get("yearOfStudy"), 40) || userSnap.get("yearOfStudy") || null,
-        semester: financeText(linkSnap.get("semester"), 40) || userSnap.get("semester") || null,
-        studentGroupId: financeText(linkSnap.get("studentGroupId"), 180) || code,
-        studentGroupIds: FieldValue.arrayUnion(financeText(linkSnap.get("studentGroupId"), 180) || code),
-        studentRecordId: uid,
-        onboardingSource: "registration-link",
-        registrationLinkId: code,
-        registrationLinkIds: FieldValue.arrayUnion(code),
-        updatedAt: FieldValue.serverTimestamp(),
-      };
-      if (!tutorOwned && linkInstitutionId) {
-        userPayload.institutionId = linkInstitutionId;
-        userPayload.institutionName = financeText(linkSnap.get("institutionName"), 240) || null;
-      }
-      transaction.set(userRef, userPayload, { merge: true });
-
-      // Keep a canonical per-course enrollment alongside the cohort claim.
-      // Student learning pages support historical enrollment shapes, but this
-      // record makes all newly claimed links use one dependable contract.
-      if (approvalStatus === "approved") {
-        for (const courseUnitId of linkCourseUnitIds) {
-          const enrollmentRef = db.collection("enrollments").doc(`${uid}_${courseUnitId}`);
-          transaction.set(enrollmentRef, {
-            id: enrollmentRef.id,
-            userId: uid,
-            studentId: uid,
-            studentAuthUid: uid,
-            studentName: String(userSnap.get("fullName") ?? "Student").trim(),
-            studentEmailNormalized: String(userSnap.get("email") ?? request.auth?.token.email ?? "").trim().toLowerCase(),
-            courseId: courseUnitId,
-            courseUnitId,
-            courseUnitIds: [courseUnitId],
-            programmeId: programmeId || null,
-            institutionId: linkInstitutionId || null,
-            tutorId: owningTutorId || null,
-            registrationLinkId: code,
-            registrationLinkCode: code,
-            approvalStatus: "approved",
-            status: "active",
-            enrollmentSource: "registration-link",
-            enrolledAt: FieldValue.serverTimestamp(),
-            updatedAt: FieldValue.serverTimestamp(),
-          }, { merge: true });
+    const max = Number(linkData.maximumRegistrations ?? 0);
+    if (!claim.exists && max > 0 && Number(linkData.registrationCount ?? 0) >= max) throw new HttpsError("resource-exhausted", "This registration link has reached its registration limit.");
+    // A pending claim captures the original allocation, not a mutable link's later edits.
+    const allocation = claim.exists ? claim.data() ?? {} : linkData;
+    const ids = (value: unknown) => Array.isArray(value) ? [...new Set(value.map(item => financeText(item, 180)).filter(Boolean))] : [];
+    const courseIds = ids(allocation.courseUnitIds);
+    const moduleIds = ids(allocation.moduleIds);
+    if (courseIds.length > 200 || moduleIds.length > 200 || [...courseIds, ...moduleIds].some(id => id.includes("/"))) throw new HttpsError("invalid-argument", "Invalid course allocation.");
+    const institutionId = financeText(allocation.institutionId, 180);
+    const programmeId = financeText(allocation.programmeId, 180);
+    const groupId = financeText(allocation.studentGroupId, 180) || code;
+    const assessmentGroupId = financeText(allocation.assessmentGroupId, 180) || groupId;
+    // Validate the selected course against the link owner's authority, not the caller's input.
+    if (approvalStatus !== "rejected") {
+      for (const courseId of courseIds) {
+        const course = await transaction.get(db.collection("courses").doc(courseId));
+        let allowed = course.exists && (tutorOwned ? tutorOwnsLessonData(course.data() ?? {}, creatorUid) : course.get("institutionId") === creator.get("institutionId"));
+        if (!allowed && tutorOwned && course.exists) {
+          const [byUnit, byCourse] = await Promise.all([
+            transaction.get(db.collection("modules").where("courseUnitId", "==", courseId)),
+            transaction.get(db.collection("modules").where("courseId", "==", courseId)),
+          ]);
+          allowed = [...byUnit.docs, ...byCourse.docs].some(doc => tutorOwnsLessonData(doc.data(), creatorUid));
         }
+        if (!allowed) throw new HttpsError("permission-denied", "The registration link owner cannot allocate one of these course units.");
       }
+      for (const moduleId of moduleIds) {
+        const module = await transaction.get(db.collection("modules").doc(moduleId));
+        const courseId = financeText(module.get("courseUnitId") ?? module.get("courseId"), 180);
+        if (!module.exists || !courseIds.includes(courseId)) throw new HttpsError("permission-denied", "A module does not belong to the allocated course units.");
+        if (tutorOwned && !tutorOwnsLessonData(module.data() ?? {}, creatorUid)) throw new HttpsError("permission-denied", "The registration link owner cannot allocate this module.");
+      }
+    }
+    const enrollments = approvalStatus === "approved" ? await Promise.all(courseIds.map(id => transaction.get(db.collection("enrollments").doc(`${uid}_${id}`)))) : [];
+    const membership = approvalStatus === "approved" && tutorTenantId ? await transaction.get(db.collection("tenantMemberships").doc(`${tutorTenantId}_${uid}`)) : null;
+    const claimData = {
+      id: claimRef.id, registrationLinkId: code, registrationLinkCode: code,
+      studentAuthUid: uid, studentEmail: String(user.get("email") ?? "").toLowerCase(), studentName: String(user.get("fullName") ?? "Student"),
+      institutionId: institutionId || null, institutionName: financeText(allocation.institutionName, 240) || null,
+      tutorId: owningTutorId || null, ownerRole, ownershipMode: tutorOwned ? "tutor" : "institution",
+      registrationLinkName: financeText(allocation.registrationLinkName ?? linkData.name, 240) || "Registration link",
+      programmeId: programmeId || null, programmeTitle: financeText(allocation.programmeTitle, 240) || null, academicYear: financeText(allocation.academicYear, 80) || null,
+      yearOfStudy: financeText(allocation.yearOfStudy, 40) || null, semester: financeText(allocation.semester, 40) || null,
+      studentGroupId: groupId, assessmentGroupId, courseUnitIds: courseIds, moduleIds,
+      approvalStatus, updatedAt: FieldValue.serverTimestamp(),
+    };
+    transaction.set(claimRef, { ...claimData, ...(!claim.exists ? { joinedAt: FieldValue.serverTimestamp() } : { reviewedByUid: reviewerUid, reviewedAt: FieldValue.serverTimestamp() }) }, { merge: true });
+    if (!claim.exists) transaction.update(linkRef, { registrationCount: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() });
+    // Pending or rejected requests never touch membership, assignments, student identity or enrollment.
+    if (approvalStatus !== "approved") return response;
 
-      if (tutorOwned && tutorTenantId) {
-        transaction.set(db.collection("tenantMemberships").doc(`${tutorTenantId}_${uid}`), {
-          tenantId: tutorTenantId,
-          userId: uid,
-          roles: ["student"],
-          status: "active",
-          isDefault: true,
-          joinedAt: FieldValue.serverTimestamp(),
-          updatedAt: FieldValue.serverTimestamp(),
-        }, { merge: true });
-      }
+    const userData = user.data() ?? {};
+    const studentData = student.data() ?? {};
+    const linkedTutorIds = [...new Set([...ids(user.get("linkedTutorIds")), ...ids(student.get("assignedTutorIds")), ...(owningTutorId ? [owningTutorId] : [])])];
+    const grantedCourseIds = courseIds.filter((_, index) => !enrollments[index].exists || enrollmentGrantsAccess(enrollments[index].data() ?? {}));
+    const assignedCourseUnitIds = [...new Set([...ids(user.get("assignedCourseUnitIds")), ...ids(student.get("assignedCourseUnitIds")), ...grantedCourseIds])];
+    const programmeIds = [...new Set([...ids(user.get("programmeIds")), ...(programmeId ? [programmeId] : [])])];
+    const context = { programmeId: programmeId || "", programmeTitle: financeText(allocation.programmeTitle, 240) || "", academicYear: financeText(allocation.academicYear, 80) || "", yearOfStudy: financeText(allocation.yearOfStudy, 40) || "", semester: financeText(allocation.semester, 40) || "", registrationLinkId: code };
+    const studentPayload = preserveCanonical(studentData, {
+      ...context, authUid: uid, ownerUserId: owningTutorId || creatorUid, createdByUid: owningTutorId || creatorUid, registeredByRole: ownerRole,
+      institutionId: currentInstitutionId || (!tutorOwned ? institutionId : "") || null,
+      assignedTutorIds: linkedTutorIds, assignedCourseUnitIds, onboardingSource: "registration-link",
+      registrationLinkIds: FieldValue.arrayUnion(code), studentGroupIds: FieldValue.arrayUnion(groupId),
+      email: String(user.get("email") ?? ""), emailNormalized: String(user.get("email") ?? "").toLowerCase(), fullName: String(user.get("fullName") ?? "Student"),
+      status: student.get("status") || "active", identityLinkedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+      ...(!student.exists ? { gender: "", dateOfBirth: "", nationalId: "", registrationNumber: "", studentNumber: uid, intake: "", phone: "", guardianName: "", guardianPhone: "", emergencyContact: "", sponsor: "", admissionDate: new Date().toISOString().slice(0,10), createdAt: FieldValue.serverTimestamp() } : {}),
     });
+    transaction.set(studentRef, studentPayload, { merge: true });
+    const userPayload = preserveCanonical(userData, {
+      linkedTutorIds, programmeIds, assignedCourseUnitIds, academicYear: context.academicYear, yearOfStudy: context.yearOfStudy, semester: context.semester,
+      studentGroupId: groupId, studentGroupIds: FieldValue.arrayUnion(groupId), studentRecordId: uid,
+      onboardingSource: "registration-link", registrationLinkId: code, registrationLinkIds: FieldValue.arrayUnion(code), updatedAt: FieldValue.serverTimestamp(),
+      ...(!tutorOwned && institutionId ? { institutionId, institutionName: financeText(allocation.institutionName, 240) || null } : {}),
+    });
+    transaction.set(userRef, userPayload, { merge: true });
+    for (let index = 0; index < courseIds.length; index++) {
+      const courseUnitId = courseIds[index];
+      const existing = enrollments[index];
+      // Do not replace an existing enrollment's ownership, progress or withdrawn status.
+      if (existing.exists) continue;
+      transaction.set(existing.ref, { id: existing.id, userId: uid, studentId: uid, studentAuthUid: uid, studentName: claimData.studentName, studentEmailNormalized: claimData.studentEmail, courseId: courseUnitId, courseUnitId, courseUnitIds: [courseUnitId], programmeId: programmeId || null, institutionId: institutionId || null, tutorId: owningTutorId || null, registrationLinkId: code, registrationLinkCode: code, approvalStatus: "approved", status: "active", enrollmentSource: "registration-link", enrolledAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    }
+    if (membership && !membership.exists) transaction.set(membership.ref, { tenantId: tutorTenantId, userId: uid, roles: ["student"], status: "active", isDefault: !currentInstitutionId && !institutionId, joinedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    return response;
+  });
+}
 
-    // Preserve all existing institution memberships. The tutor workspace
-    // membership is additive and the registration-link enrollment stores the
-    // class/institution context used for assessment separation.
+export const claimRegistrationLinkTrusted = onCall({ region: "us-central1", timeoutSeconds: 60, memory: "256MiB", enforceAppCheck: false }, async request => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in before joining a registration link.");
+  const uid = request.auth.uid;
+  await consumeRateLimit(uid, { scope: "registration_link_claim", limit: 10, windowSeconds: 60 });
+  const result = await processRegistrationLink({ uid, code: financeText(request.data?.code, 180) });
+  if (result.approvalStatus === "rejected") throw new HttpsError("permission-denied", "This registration request was rejected.");
+  return result;
+});
 
-
-    return { approvalStatus, tutorOwned, tutorId: owningTutorId || null, tenantId: tutorTenantId || null };
-  },
-);
+export const reviewRegistrationLinkClaim = onCall({ region: "us-central1", timeoutSeconds: 60, memory: "256MiB" }, async request => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
+  const decision = request.data?.decision;
+  if (decision !== "approved" && decision !== "rejected") throw new HttpsError("invalid-argument", "Choose approve or reject.");
+  await consumeRateLimit(request.auth.uid, { scope: "registration_link_review", limit: 30, windowSeconds: 60 });
+  return processRegistrationLink({ uid: financeText(request.data?.studentUid, 180), code: financeText(request.data?.code, 180), reviewerUid: request.auth.uid, decision });
+});
 
 /**
  * Returns every learner who joined one of the authenticated tutor's links.
@@ -5924,7 +5944,7 @@ export const getTutorRegistrationLinkStudents = onCall(
     if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
     const uid = request.auth.uid;
     const tutorProfile = await db.collection("users").doc(uid).get();
-    if (!tutorProfile.exists || tutorProfile.get("role") !== "tutor") {
+    if (!tutorProfile.exists || !["tutor", "admin"].includes(tutorProfile.get("role")) || tutorProfile.get("isActive") === false) {
       throw new HttpsError("permission-denied", "Tutor access is required.");
     }
 
@@ -5936,12 +5956,7 @@ export const getTutorRegistrationLinkStudents = onCall(
       .limit(200)
       .get();
 
-    const tutorLinks = linkSnap.docs.filter((doc) => {
-      const ownerRole = String(doc.get("ownerRole") ?? "").toLowerCase();
-      const tutorId = financeText(doc.get("tutorId"), 180);
-      return ownerRole === "tutor" || tutorId === uid || !ownerRole;
-    });
-
+    const tutorLinks = linkSnap.docs.filter(doc => registrationOwner(doc.data(), tutorProfile.data() ?? {}, uid) !== null);
     const linkByCode = new Map(tutorLinks.map((doc) => [doc.id, doc]));
     const claimById = new Map<string, FirebaseFirestore.QueryDocumentSnapshot>();
 
@@ -5964,7 +5979,7 @@ export const getTutorRegistrationLinkStudents = onCall(
     }
 
     const rows: Array<Record<string, unknown>> = [];
-    const tutorTenantId = `tutor_${uid}`;
+
 
     for (const claim of claimById.values()) {
       const code = financeText(claim.get("registrationLinkCode"), 180)
@@ -5972,17 +5987,6 @@ export const getTutorRegistrationLinkStudents = onCall(
         || claim.id.split("_")[0];
       const link = linkByCode.get(code);
       if (!link) continue;
-
-      // Repair ownership fields only. Never delete the selected institution
-      // because it is valid class context for tutors teaching several schools.
-      await link.ref.set({
-        ownerRole: "tutor",
-        tutorId: uid,
-        ownershipMode: "tutor",
-        studentGroupId: financeText(link.get("studentGroupId"), 180) || code,
-        assessmentGroupId: financeText(link.get("assessmentGroupId"), 180) || financeText(link.get("studentGroupId"), 180) || code,
-        updatedAt: FieldValue.serverTimestamp(),
-      }, { merge: true });
 
       const studentUid = financeText(claim.get("studentAuthUid"), 180)
         || financeText(claim.get("studentId"), 180)
@@ -5993,55 +5997,8 @@ export const getTutorRegistrationLinkStudents = onCall(
       const studentRef = db.collection("students").doc(studentUid);
       const userRef = db.collection("users").doc(studentUid);
       const [studentSnap, userSnap] = await Promise.all([studentRef.get(), userRef.get()]);
-      const existingTutorIds = Array.isArray(studentSnap.get("assignedTutorIds")) ? studentSnap.get("assignedTutorIds") as unknown[] : [];
-      const tutorIds = [...new Set([uid, ...existingTutorIds.map((value) => financeText(value, 180)).filter(Boolean)])];
-
-      const batch = db.batch();
-      batch.set(studentRef, {
-        ownerUserId: uid,
-        createdByUid: uid,
-        registeredByRole: "tutor",
-        assignedTutorIds: tutorIds,
-        onboardingSource: "registration-link",
-        registrationLinkId: code,
-        updatedAt: FieldValue.serverTimestamp(),
-      }, { merge: true });
-      if (userSnap.exists) {
-        const existingLinkedTutorIds = Array.isArray(userSnap.get("linkedTutorIds")) ? userSnap.get("linkedTutorIds") as unknown[] : [];
-        batch.set(userRef, {
-          linkedTutorIds: [...new Set([uid, ...existingLinkedTutorIds.map((value) => financeText(value, 180)).filter(Boolean)])],
-          onboardingSource: "registration-link",
-          registrationLinkId: code,
-          registrationLinkIds: FieldValue.arrayUnion(code),
-          studentGroupIds: FieldValue.arrayUnion(financeText(link.get("studentGroupId"), 180) || code),
-          updatedAt: FieldValue.serverTimestamp(),
-        }, { merge: true });
-      }
-      batch.set(db.collection("tenantMemberships").doc(`${tutorTenantId}_${studentUid}`), {
-        tenantId: tutorTenantId,
-        userId: studentUid,
-        roles: ["student"],
-        status: "active",
-        isDefault: !financeText(studentSnap.get("institutionId"), 180) && !financeText(link.get("institutionId"), 180),
-        joinedAt: FieldValue.serverTimestamp(),
-        updatedAt: FieldValue.serverTimestamp(),
-      }, { merge: true });
-      batch.set(claim.ref, {
-        tutorId: uid,
-        registrationLinkCode: code,
-        institutionId: link.get("institutionId") ?? claim.get("institutionId") ?? null,
-        institutionName: link.get("institutionName") ?? claim.get("institutionName") ?? null,
-        studentGroupId: financeText(link.get("studentGroupId"), 180) || code,
-        assessmentGroupId: financeText(link.get("assessmentGroupId"), 180) || financeText(link.get("studentGroupId"), 180) || code,
-        ownerRole: "tutor",
-        ownershipMode: "tutor",
-        updatedAt: FieldValue.serverTimestamp(),
-      }, { merge: true });
-      await batch.commit();
-
-      // Institution memberships are deliberately preserved; each registration
-      // link is an independent class/assessment cohort.
-
+      // Read only: a directory lookup must never change learner ownership or access.
+      if (!userSnap.exists || userSnap.get("role") !== "student") continue;
 
       rows.push({
         enrollmentId: claim.id,
@@ -6051,7 +6008,7 @@ export const getTutorRegistrationLinkStudents = onCall(
         studentAuthUid: studentUid,
         studentName: String(claim.get("studentName") ?? studentSnap.get("fullName") ?? userSnap.get("fullName") ?? "Student"),
         studentEmail: String(claim.get("studentEmail") ?? studentSnap.get("email") ?? userSnap.get("email") ?? ""),
-        approvalStatus: String(claim.get("approvalStatus") ?? "approved"),
+        approvalStatus: String(claim.get("approvalStatus") ?? "pending"),
         programmeId: claim.get("programmeId") ?? link.get("programmeId") ?? null,
         academicYear: claim.get("academicYear") ?? link.get("academicYear") ?? null,
         yearOfStudy: claim.get("yearOfStudy") ?? link.get("yearOfStudy") ?? null,
@@ -6409,6 +6366,21 @@ export const getPublishedModuleLessonsV2 = onCall(
 
 
 /** Trusted learner assessment loader. */
+export const getStudentQuizCatalogue = onCall({ region: "us-central1", timeoutSeconds: 60 }, async (request) => {
+  if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
+  const uid = request.auth.uid;
+  const user = await db.collection("users").doc(uid).get();
+  if (!user.exists || user.get("role") !== "student" || user.get("isActive") === false) throw new HttpsError("permission-denied", "Student access is required.");
+  await consumeRateLimit(uid, { scope: "quiz_catalogue", limit: 30, windowSeconds: 60 });
+  const ids = [...await learnerCourseIds(uid)];
+  const rows: Record<string, unknown>[] = [];
+  for (let offset = 0; offset < ids.length; offset += 10) {
+    const snapshot = await db.collection("quizzes").where("courseUnitId", "in", ids.slice(offset, offset + 10)).where("status", "==", "published").get();
+    for (const item of snapshot.docs) rows.push(studentQuizProjection(item.id, item.data()));
+  }
+  return { quizzes: rows };
+});
+
 export const getStudentAssessmentPackage = onCall(
   {
     region: "us-central1",
@@ -6472,14 +6444,6 @@ export const getStudentAssessmentPackage = onCall(
         if (!lessonQuizMatch.empty) {
           quizSnapshot = lessonQuizMatch.docs[0];
 
-          try {
-            await lessonDoc.ref.update({
-              quizId: quizSnapshot.id,
-              updatedAt: FieldValue.serverTimestamp(),
-            });
-          } catch (repairError) {
-            console.warn("Could not repair stale lesson quizId.", repairError);
-          }
 
           break;
         }
@@ -6505,14 +6469,6 @@ export const getStudentAssessmentPackage = onCall(
         if (!moduleQuizMatch.empty) {
           quizSnapshot = moduleQuizMatch.docs[0];
 
-          try {
-            await moduleDoc.ref.update({
-              quizId: quizSnapshot.id,
-              updatedAt: FieldValue.serverTimestamp(),
-            });
-          } catch (repairError) {
-            console.warn("Could not repair stale module quizId.", repairError);
-          }
 
           break;
         }
@@ -6542,197 +6498,20 @@ export const getStudentAssessmentPackage = onCall(
       );
     }
 
-    const moduleId = asText(quizData.moduleId, 200);
-
-    if (!moduleId) {
-      throw new HttpsError(
-        "failed-precondition",
-        "This assessment is not linked to a module."
-      );
-    }
-
-    const moduleSnapshot = await db.collection("modules").doc(moduleId).get();
-
-    if (!moduleSnapshot.exists) {
-      throw new HttpsError(
-        "not-found",
-        "Assessment module not found."
-      );
-    }
-
-    const moduleData = moduleSnapshot.data() ?? {};
-
-    const courseUnitId = asText(
-      moduleData.courseUnitId ??
-      moduleData.courseId ??
-      quizData.courseUnitId ??
-      quizData.courseId,
-      200
-    );
-
-    let hasAccess = false;
-
-    const userSnapshot = await db.collection("users").doc(uid).get();
-    const userData = userSnapshot.exists
-      ? userSnapshot.data() ?? {}
-      : {};
-
-    const role = String(userData.role ?? "");
-
-    if (
-      role === "tutor" ||
-      role === "admin" ||
-      role === "super_admin" ||
-      role === "platform_admin"
-    ) {
-      hasAccess = true;
-    }
-
-    if (!hasAccess && courseUnitId) {
-      const directIds = [
-        ...(Array.isArray(userData.courseUnitIds)
-          ? userData.courseUnitIds
-          : []),
-        ...(Array.isArray(userData.assignedCourseUnitIds)
-          ? userData.assignedCourseUnitIds
-          : []),
-      ];
-
-      if (directIds.includes(courseUnitId)) {
-        hasAccess = true;
-      }
-    }
-
-    const studentIds = new Set<string>([uid]);
-
-    const studentsSnapshot = await db
-      .collection("students")
-      .where("authUid", "==", uid)
-      .limit(20)
-      .get();
-
-    for (const studentDoc of studentsSnapshot.docs) {
-      studentIds.add(studentDoc.id);
-
-      const student = studentDoc.data();
-
-      const ids = [
-        ...(Array.isArray(student.courseUnitIds)
-          ? student.courseUnitIds
-          : []),
-        ...(Array.isArray(student.assignedCourseUnitIds)
-          ? student.assignedCourseUnitIds
-          : []),
-      ];
-
-      if (courseUnitId && ids.includes(courseUnitId)) {
-        hasAccess = true;
-      }
-    }
-
-    if (!hasAccess && courseUnitId) {
-      const checkedEnrollmentIds = new Set<string>();
-
-      const inspectEnrollments = (
-        snapshot: FirebaseFirestore.QuerySnapshot
-      ) => {
-        for (const enrollmentDoc of snapshot.docs) {
-          if (checkedEnrollmentIds.has(enrollmentDoc.id)) continue;
-
-          checkedEnrollmentIds.add(enrollmentDoc.id);
-
-          const enrollment = enrollmentDoc.data();
-
-          const status = String(
-            enrollment.status ?? "active"
-          ).toLowerCase();
-
-          if (
-            status === "withdrawn" ||
-            status === "transferred" ||
-            status === "deleted"
-          ) {
-            continue;
-          }
-
-          const ids: string[] = [];
-
-          if (Array.isArray(enrollment.courseUnitIds)) {
-            for (const value of enrollment.courseUnitIds) {
-              if (typeof value === "string") {
-                ids.push(value);
-              }
-            }
-          }
-
-          if (typeof enrollment.courseUnitId === "string") {
-            ids.push(enrollment.courseUnitId);
-          }
-
-          if (typeof enrollment.courseId === "string") {
-            ids.push(enrollment.courseId);
-          }
-
-          if (ids.includes(courseUnitId)) {
-            hasAccess = true;
-            return;
-          }
-        }
-      };
-
-      const byAuthUid = await db
-        .collection("enrollments")
-        .where("studentAuthUid", "==", uid)
-        .limit(100)
-        .get();
-
-      inspectEnrollments(byAuthUid);
-
-      if (!hasAccess) {
-        const byUserId = await db
-          .collection("enrollments")
-          .where("userId", "==", uid)
-          .limit(100)
-          .get();
-
-        inspectEnrollments(byUserId);
-      }
-
-      if (!hasAccess) {
-        for (const studentId of studentIds) {
-          const byStudentId = await db
-            .collection("enrollments")
-            .where("studentId", "==", studentId)
-            .limit(100)
-            .get();
-
-          inspectEnrollments(byStudentId);
-
-          if (hasAccess) break;
-        }
-      }
-    }
-
-    if (!hasAccess && courseUnitId) {
-      const purchaseSnapshot = await db
-        .collection("marketplaceCourseAccess")
-        .doc(`${uid}_${courseUnitId}`)
-        .get();
-
-      if (
-        purchaseSnapshot.exists &&
-        purchaseSnapshot.get("status") === "active"
-      ) {
-        hasAccess = true;
-      }
-    }
-
+    const user = await db.collection("users").doc(uid).get();
+    const role = String(user.get("role") ?? "");
+    const courseUnitId = await quizCourseId(quizData);
+    const staffAccess = (role === "tutor" && tutorOwnsQuizData(quizData, uid))
+      || (role === "admin" && Boolean(user.get("institutionId") && user.get("institutionId") === quizData.institutionId));
+    const hasAccess = user.exists && user.get("isActive") !== false &&
+      (staffAccess || (role === "student" && Boolean(courseUnitId && (await learnerCourseIds(uid)).has(courseUnitId))));
     if (!hasAccess) {
-      throw new HttpsError(
-        "permission-denied",
-        "You are not enrolled in this course unit."
-      );
+      throw new HttpsError("permission-denied", "You are not enrolled in this course unit.");
     }
+    const input = (request.data ?? {}) as Record<string, unknown>;
+    await consumeRateLimit(uid, { scope: "assessment_package", limit: 30, windowSeconds: 60 });
+    if (input.metadataOnly === true) return { quiz: studentQuizProjection(quizSnapshot.id, quizData), questions: [] };
+    requireQuizOpen(quizData, input.accessPassword);
 
     const questionIds = Array.isArray(quizData.questions)
       ? quizData.questions
@@ -6749,25 +6528,22 @@ export const getStudentAssessmentPackage = onCall(
 
     const questions: Array<Record<string, unknown>> = [];
 
+    if (!questionIds.length || questionIds.length > 300 || questionIds.some(id => id.includes("/"))) throw new HttpsError("failed-precondition", "Invalid assessment question list.");
     for (const questionId of questionIds) {
       const questionSnapshot = await db
         .collection("questions")
         .doc(questionId)
         .get();
 
-      if (!questionSnapshot.exists) continue;
+      if (!questionSnapshot.exists || !questionBelongsToQuiz(questionSnapshot.data() ?? {}, quizData, courseUnitId)) {
+        throw new HttpsError("failed-precondition", "A linked question is unavailable or outside this assessment's scope.");
+      }
 
-      questions.push({
-        id: questionSnapshot.id,
-        ...(questionSnapshot.data() as Record<string, unknown>),
-      });
+      questions.push(studentQuestionProjection(questionSnapshot.id, questionSnapshot.data() ?? {}));
     }
 
     return {
-      quiz: {
-        id: quizSnapshot.id,
-        ...(quizData as Record<string, unknown>),
-      },
+      quiz: studentQuizProjection(quizSnapshot.id, quizData),
       questions,
     };
   }

@@ -5,7 +5,7 @@ import TutorLayout from "../components/layout/TutorLayout";
 import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Input from "../components/ui/Input";
-import { createRegistrationLink, getMyRegistrationLinks, getTutorRegistrationLinkStudents, setRegistrationLinkStatus, type TutorRegistrationLinkStudent } from "../firebase/registrationLinks";
+import { createRegistrationLink, getMyRegistrationLinks, getTutorRegistrationLinkStudents, reviewRegistrationLinkClaim, setRegistrationLinkStatus, type TutorRegistrationLinkStudent } from "../firebase/registrationLinks";
 import { getTenant } from "../firebase/tenants";
 import useAuth from "../hooks/useAuth";
 import useCourseUnits from "../hooks/useCourseUnits";
@@ -189,10 +189,19 @@ export default function RegistrationLinksPage() {
   useEffect(() => {
     if (!userProfile) return;
     getMyRegistrationLinks(userProfile.uid).then(setLinks).catch((error) => setMessage(error instanceof Error ? error.message : "Failed to load links."));
-    if (userProfile.role === "tutor") {
+    if (["tutor", "admin"].includes(userProfile.role)) {
       getTutorRegistrationLinkStudents().then(setRegisteredStudents).catch((error) => console.warn("Failed to load registration-link students:", error));
     }
   }, [userProfile]);
+
+  async function reviewLearner(student: TutorRegistrationLinkStudent, decision: "approved" | "rejected") {
+    if (!window.confirm(`${decision === "approved" ? "Approve" : "Reject"} this learner's registration request?`)) return;
+    try {
+      await reviewRegistrationLinkClaim(student.registrationLinkCode, student.studentAuthUid, decision);
+      setRegisteredStudents(await getTutorRegistrationLinkStudents());
+      setMessage("Registration decision saved.");
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Unable to review registration."); }
+  }
 
   function toggleSelection(id: string, selected: string[], setter: React.Dispatch<React.SetStateAction<string[]>>) {
     setter(selected.includes(id) ? selected.filter((item) => item !== id) : [...selected, id]);
@@ -244,7 +253,7 @@ export default function RegistrationLinksPage() {
         expiresAt: expiresAt ? new Date(`${expiresAt}T23:59:59`) : null,
       });
       setLinks((current) => [created, ...current]);
-      if (userProfile.role === "tutor") void getTutorRegistrationLinkStudents().then(setRegisteredStudents).catch(() => undefined);
+      if (["tutor", "admin"].includes(userProfile.role)) void getTutorRegistrationLinkStudents().then(setRegisteredStudents).catch(() => undefined);
       setMessage(`Registration link created successfully.${validCourseUnitIds.length ? ` ${validCourseUnitIds.length} course unit${validCourseUnitIds.length === 1 ? "" : "s"} and ${validModuleIds.length} module${validModuleIds.length === 1 ? "" : "s"} were assigned.` : " Students can now join using this link."} This link has its own class/cohort identity for assessment reporting.`);
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Could not create the link.");
@@ -310,7 +319,7 @@ export default function RegistrationLinksPage() {
               </div>
               {(() => {
                 const learners = registeredStudents.filter((student) => student.registrationLinkCode === link.code);
-                return <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3"><p className="text-sm font-bold text-emerald-900">Registered learners ({learners.length})</p>{learners.length === 0 ? <p className="mt-2 text-sm text-slate-600">No learners have been resolved for this link yet.</p> : <div className="mt-2 divide-y divide-emerald-100">{learners.map((student) => <div key={student.enrollmentId} className="flex flex-col justify-between gap-1 py-2 text-sm sm:flex-row sm:items-center"><div><span className="font-semibold text-slate-900">{student.studentName}</span><span className="ml-2 text-slate-500">{student.studentEmail}</span></div><span className={`w-fit rounded-full px-2 py-1 text-xs font-bold ${student.approvalStatus === "approved" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{student.approvalStatus}</span></div>)}</div>}</div>;
+                return <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50/60 p-3"><p className="text-sm font-bold text-emerald-900">Registered learners ({learners.length})</p>{learners.length === 0 ? <p className="mt-2 text-sm text-slate-600">No learners have been resolved for this link yet.</p> : <div className="mt-2 divide-y divide-emerald-100">{learners.map((student) => <div key={student.enrollmentId} className="flex flex-col justify-between gap-1 py-2 text-sm sm:flex-row sm:items-center"><div><span className="font-semibold text-slate-900">{student.studentName}</span><span className="ml-2 text-slate-500">{student.studentEmail}</span></div><span className={`w-fit rounded-full px-2 py-1 text-xs font-bold ${student.approvalStatus === "approved" ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>{student.approvalStatus}</span>{student.approvalStatus === "pending" && <div className="flex gap-2"><Button type="button" onClick={() => void reviewLearner(student, "approved")}>Approve</Button><Button type="button" variant="outline" onClick={() => void reviewLearner(student, "rejected")}>Reject</Button></div>}</div>)}</div>}</div>;
               })()}
             </Card>;
           })}
