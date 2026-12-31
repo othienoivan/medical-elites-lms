@@ -15,3 +15,6 @@ coverage/
 *.bak
 *.bak-*
 *.before-*.bak
+
+# Isolated staging build output
+dist-staging/
