@@ -21,7 +21,7 @@ async function check(personal) {
   const storage=getStorage(app);
   storage.maxUploadRetryTime=20000;
   const folder=personal?'documents':'examination-private';
-  const filePath=(personal?'users/'+uid:'tenants/'+tenant+'/uploads/'+uid)+'/'+folder+'/sample.txt';
+  const filePath=(personal?'users/'+uid+'/uploads':'tenants/'+tenant+'/uploads/'+uid)+'/'+folder+'/sample.txt';
   const target=ref(storage,filePath);
   const refs=[];
   const create=async (path,data)=>{const r=db.doc(path);await r.create(data);refs.push(r)};
