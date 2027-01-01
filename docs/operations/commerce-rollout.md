@@ -52,3 +52,9 @@ firebase emulators:exec --project demo-me-quota --only firestore,storage 'node s
 ```
 
 Confirm both namespaces accept an exact reservation and deny a mismatched path, byte count, tenant, owner, expired or cancelled reservation, missing reservation and overwrite. Repeat on an isolated staging bucket before release. The quota test calls the daily limiter directly and simulates duplicate finalize events. It does not call a paid AI provider.
+
+### Staging Storage package
+
+The staging bucket is in us-central1. Build the four handlers from an empty directory using the absolute path to scripts/package-staging-storage.cjs. Run npm ci --prefix functions in that directory. The package uses the staging region and excludes unrelated secret declarations from Firebase discovery. Never use it for production. Specify --project medical-elites-lms-staging and select only the four exports, including cancelStorageUploadReservation. Verify both event triggers are active before releasing the client or Storage rules.
+
+The combined Storage rules preserve the examination folder and private metadata checks from staging. Compare the deployed rules before and after publishing. With staging credentials and a copy of the staging Hosting /__/firebase/init.json, run node scripts/check-staging-learning-upload.cjs followed by the path to that JSON file from the repository root. This creates temporary accounts and tiny synthetic files. Inspect cleanup if the process is interrupted.
