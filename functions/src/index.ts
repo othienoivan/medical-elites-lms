@@ -5,6 +5,7 @@ import { getAuth } from "firebase-admin/auth";
 import { getStorage } from "firebase-admin/storage";
 import { getFirestore, FieldValue } from "firebase-admin/firestore";
 import { HttpsError, onCall, onRequest } from "firebase-functions/v2/https";
+import { onSchedule } from "firebase-functions/v2/scheduler";
 import { onDocumentUpdated, onDocumentWritten } from "firebase-functions/v2/firestore";
 import { onObjectDeleted, onObjectFinalized } from "firebase-functions/v2/storage";
 import { defineSecret } from "firebase-functions/params";
@@ -1388,7 +1389,7 @@ export const createCommerceCheckout = onCall(
       throw new HttpsError("internal", `Unable to create payment checkout: ${safeMessage}`);
     }
     await Promise.all([
-      orderRef.set({ checkoutUrlCreated: true, updatedAt: FieldValue.serverTimestamp() }, { merge: true }),
+      orderRef.set({ checkoutUrlCreated: true, nextVerificationAt: new Date(Date.now()+5*60000), updatedAt: FieldValue.serverTimestamp() }, { merge: true }),
       paymentIntentRef.set({ checkoutUrlCreated: true, updatedAt: FieldValue.serverTimestamp() }, { merge: true }),
     ]);
     return { checkoutUrl: result.data.link, transactionReference: txRef, invoiceId: invoiceRef.id, paymentIntentId: txRef };
@@ -1513,7 +1514,7 @@ export const createMarketplaceCartCheckout = onCall(
       await Promise.all([orderRef.set({ status: "checkout_failed", gatewayMessage: result.message ?? null, updatedAt: FieldValue.serverTimestamp() }, { merge: true }), paymentRef.set({ status: "failed", gatewayMessage: result.message ?? null, updatedAt: FieldValue.serverTimestamp() }, { merge: true }), paymentIntentRef.set({ status: "failed", lastError: result.message ?? null, updatedAt: FieldValue.serverTimestamp() }, { merge: true })]);
       throw new HttpsError("internal", "Unable to create marketplace checkout.");
     }
-    await Promise.all([orderRef.set({ checkoutUrlCreated: true, updatedAt: FieldValue.serverTimestamp() }, { merge: true }), paymentIntentRef.set({ checkoutUrlCreated: true, updatedAt: FieldValue.serverTimestamp() }, { merge: true })]);
+    await Promise.all([orderRef.set({ checkoutUrlCreated: true, nextVerificationAt: new Date(Date.now()+5*60000), updatedAt: FieldValue.serverTimestamp() }, { merge: true }), paymentIntentRef.set({ checkoutUrlCreated: true, updatedAt: FieldValue.serverTimestamp() }, { merge: true })]);
     return { checkoutUrl: result.data.link, transactionReference: txRef, invoiceId: invoiceRef.id, paymentIntentId: txRef };
   }
 );
@@ -1643,6 +1644,57 @@ async function fulfilCommerceOrder(orderRef: FirebaseFirestore.DocumentReference
     await automaticallyDistributeMarketplaceRevenue(txRef);
   }
 }
+
+// The provider account may deliver webhooks to another application.
+// Only query references created by this project. A browser redirect is never proof of payment.
+async function recoverCommercePayment(order: FirebaseFirestore.QueryDocumentSnapshot) {
+  const ref = order.id;
+  const status = order.get("status");
+  if (!/^ME-(COM|MKT)-[a-zA-Z0-9_-]+$/.test(ref) || order.get("transactionReference") !== ref ||
+      !order.get("checkoutUrlCreated") || !["marketplace","subscription"].includes(order.get("purpose"))) {
+    throw new Error("Unexpected checkout metadata");
+  }
+  if (status === "fulfilled" || status === "paid_unclaimed") {
+    if (order.get("purpose") === "marketplace") await automaticallyDistributeMarketplaceRevenue(ref);
+    return true;
+  }
+  if (status !== "pending") return true;
+  const url = new URL("https://api.flutterwave.com/v3/transactions/verify_by_reference");
+  url.searchParams.set("tx_ref",ref);
+  const response = await fetch(url, {
+    headers:{Authorization:"Bearer "+FLUTTERWAVE_SECRET_KEY.value()}, signal:AbortSignal.timeout(12000)
+  });
+  if (!response.ok) return false;
+  const result = await response.json() as {status?:string;data?:FlutterwaveVerifyData};
+  const verified = result.data;
+  if (result.status!=="success" || verified?.status!=="successful" || verified.tx_ref!==ref ||
+      !/^\d+$/.test(String(verified.id)) || Number(verified.id)<=0) return false;
+  await fulfilCommerceOrder(order.ref,String(verified.id),verified,"scheduled.verification");
+  return true;
+}
+
+export const recoverPendingCommercePayments = onSchedule({
+  region:"us-central1", schedule:"every 10 minutes", timeoutSeconds:180, maxInstances:1,
+  concurrency:1, secrets:[FLUTTERWAVE_SECRET_KEY]
+}, async () => {
+  const due = await db.collection("commerceOrders").where("nextVerificationAt","<=",new Date())
+    .orderBy("nextVerificationAt").limit(30).get();
+  const delays = [10,20,30,60,120,240,480,480];
+  for (let offset=0;offset<due.docs.length;offset+=5) {
+    await Promise.all(due.docs.slice(offset,offset+5).map(async order => {
+      let complete = false;
+      try { complete = await recoverCommercePayment(order); }
+      catch { console.warn("Commerce verification will retry", {orderId:order.id}); }
+      const attempts = Number(order.get("recoveryAttempts")??0);
+      const retry = !complete && attempts < delays.length;
+      await order.ref.update({
+        nextVerificationAt: retry ? new Date(Date.now()+delays[attempts]*60000) : FieldValue.delete(),
+        recoveryAttempts: attempts+1,
+        recoveryStatus: complete ? "complete" : retry ? "waiting" : "review"
+      });
+    }));
+  }
+});
 
 export const flutterwaveCommerceWebhook = onRequest(
   { region: "us-central1", timeoutSeconds: 60, secrets: [FLUTTERWAVE_SECRET_KEY, FLUTTERWAVE_WEBHOOK_SECRET] },

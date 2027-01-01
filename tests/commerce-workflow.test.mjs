@@ -166,3 +166,25 @@ test('AI rate enforcement and storage resolve active, expired, and unlimited pla
     else assert.equal(count,0);
   }
 });
+
+test('recovery checks only local orders and verifies the exact reference before fulfilment',async()=>{
+  const fn=file.statements.find(n=>n.name?.text==='recoverCommercePayment');
+  const id='ME-COM-qa-123', order={id,ref:{},get:k=>({purpose:'marketplace',status:'pending',checkoutUrlCreated:true,transactionReference:id})[k]};
+  let calls=0,fulfilments=0,credits=0;
+  const data={id:123,tx_ref:id,status:'pending'};
+  const env={FLUTTERWAVE_SECRET_KEY:{value:()=> 'test'},fetch:async url=>{
+    calls++;assert.equal(url.searchParams.get('tx_ref'),id);
+    return {ok:true,json:async()=>({status:'success',data})}},
+    fulfilCommerceOrder:async(ref,tx)=>{assert.equal(tx,'123');fulfilments++},
+    automaticallyDistributeMarketplaceRevenue:async()=>{credits++}};
+  const api={};
+  new Function('exports',...Object.keys(env),js(fn.getText()+'\nexport {recoverCommercePayment};'))(api,...Object.values(env));
+  const recover=api.recoverCommercePayment;
+  await assert.rejects(recover({...order,id:'other-app'}));assert.equal(calls,0);
+  assert.equal(await recover(order),false);
+  data.status='successful';data.tx_ref='unrelated';assert.equal(await recover(order),false);
+  assert.equal(fulfilments,0);data.tx_ref=id;
+  assert.equal(await recover(order),true);assert.equal(fulfilments,1);
+  assert.equal(await recover({...order,get:k=>k==='status'?'fulfilled':order.get(k)}),true);
+  assert.equal(credits,1);assert.equal(calls,3);
+});
