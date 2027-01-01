@@ -1,3 +1,4 @@
+import { ownershipHandler } from "./examOwnership";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getStorage } from "firebase-admin/storage";
@@ -8088,3 +8089,5 @@ export const getLiveClassRoster = onCall({ region: "us-central1", timeoutSeconds
   }));
   return { records: normalized };
 });
+
+export const reviewExaminationOwnership = ownershipHandler(db, consumeRateLimit);

@@ -1,3 +1,4 @@
+import ExamOwnershipReview from "../components/assessment/ExamOwnershipReview";
 import {
   Calendar,
   FileText,
@@ -208,6 +209,11 @@ export default function ExaminationBankPage() {
                       text={exam.academicYear || "Academic year not set"}
                     />
                   </div>
+                  {currentUser && role === "tutor" && exam.status === "published" && !exam.institutionId && !exam.tenantId && (
+                    <ExamOwnershipReview key={currentUser.uid} id={exam.id}
+                      original={(exam.ownerUserId || exam.createdByUid) === currentUser.uid &&
+                        (!exam.createdByUid || exam.createdByUid === currentUser.uid)} />
+                  )}
                 </div>
 
                 <div className="flex flex-wrap gap-3">
