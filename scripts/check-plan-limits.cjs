@@ -7,7 +7,7 @@ const entry = path.resolve(__dirname, "../functions/lib/index.js");
 const local = createRequire(entry);
 assert.match(process.env.FIRESTORE_EMULATOR_HOST || "", /^127\.0\.0\.1:\d+$/);
 process.env.GCLOUD_PROJECT = "demo-me-quota";
-process.env.FIREBASE_CONFIG = JSON.stringify({projectId:process.env.GCLOUD_PROJECT});
+process.env.FIREBASE_CONFIG = JSON.stringify({projectId:process.env.GCLOUD_PROJECT,storageBucket:"demo-me-quota.appspot.com"});
 const api = {};
 // Expose the private daily limiter only in this test process.
 const daily = new Function("exports","require",fs.readFileSync(entry,"utf8")+"\nreturn consumeMediDailyLimit;")(api,local);
