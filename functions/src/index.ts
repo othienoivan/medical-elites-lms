@@ -7088,16 +7088,12 @@ function storageSafeNumber(value: unknown): number {
 
 function storageObjectTenantId(
   objectName: string,
-  metadata: Record<string, string>,
 ): string | null {
-  const metadataTenantId = financeText(metadata.tenantId, 128);
-  if (metadataTenantId) return metadataTenantId;
-
-  const tenantMatch = objectName.match(/^tenants\/([^/]+)\//);
-  if (tenantMatch?.[1]) return tenantMatch[1];
-
-  const userMatch = objectName.match(/^users\/([^/]+)\/uploads\//);
-  if (userMatch?.[1]) return `tutor_${userMatch[1]}`;
+  // Only learning uploads count. Profile metadata cannot redirect accounting.
+  const tenant = objectName.match(/^tenants\/([^/]+)\/uploads\/[^/]+\/[^/]+\/[^/]+$/);
+  if (tenant) return tenant[1];
+  const personal = objectName.match(/^users\/([^/]+)\/uploads\/[^/]+\/[^/]+$/);
+  if (personal) return `tutor_${personal[1]}`;
 
   return null;
 }
@@ -7181,7 +7177,7 @@ export const onStorageObjectFinalized = onObjectFinalized(
     const metadata =
       (object.metadata ?? {}) as Record<string, string>;
 
-    const tenantId = storageObjectTenantId(objectName, metadata);
+    const tenantId = storageObjectTenantId(objectName);
     if (!tenantId) {
       console.warn("Storage object could not be assigned to a tenant.", {
         objectName,
@@ -7237,6 +7233,10 @@ export const onStorageObjectFinalized = onObjectFinalized(
 
       const reservationBytes =
         reservationSnapshot?.exists &&
+        reservationSnapshot.get("tenantId") === tenantId &&
+        reservationSnapshot.get("uploaderUid") === metadata.uploaderUid &&
+        reservationSnapshot.get("filePath") === objectName &&
+        reservationSnapshot.get("reservedBytes") === sizeBytes &&
         financeText(reservationSnapshot.get("status"), 40) === "reserved"
           ? storageSafeNumber(
               reservationSnapshot.get("reservedBytes"),
@@ -7296,8 +7296,7 @@ export const onStorageObjectFinalized = onObjectFinalized(
 
       if (
         reservationRef &&
-        reservationSnapshot?.exists &&
-        financeText(reservationSnapshot.get("status"), 40) === "reserved"
+        reservationBytes > 0
       ) {
         transaction.set(
           reservationRef,
@@ -7331,7 +7330,7 @@ export const onStorageObjectDeleted = onObjectDeleted(
     const metadata =
       (object.metadata ?? {}) as Record<string, string>;
 
-    const tenantId = storageObjectTenantId(objectName, metadata);
+    const tenantId = storageObjectTenantId(objectName);
     if (!tenantId) return;
 
     const generation = String(object.generation ?? "");
@@ -7450,7 +7449,7 @@ export const reserveStorageUpload = onCall(
     const folder = financeText(input.folder, 80);
     const contentType = financeText(input.contentType, 200);
 
-    if (!Number.isFinite(fileSize) || fileSize <= 0) {
+    if (!Number.isSafeInteger(fileSize) || fileSize <= 0) {
       throw new HttpsError(
         "invalid-argument",
         "A valid file size is required.",
@@ -7467,15 +7466,23 @@ export const reserveStorageUpload = onCall(
     const tenantId =
       await resolveTutorSubscriptionTenant(uid, profile);
 
+    const filePath = String(input.filePath ?? "");
+    const leaf = filePath.split("/").pop() ?? "";
+    const tenantPath = `tenants/${tenantId}/uploads/${uid}/${folder}/${leaf}`;
+    const personalPath = `users/${uid}/uploads/${folder}/${leaf}`;
+    if (!/^[a-zA-Z0-9_-]+$/.test(folder) || !/^[a-z0-9_-][a-z0-9._-]*$/.test(leaf)
+        || filePath.length > 1024 || (filePath !== tenantPath &&
+          !(tenantId === `tutor_${uid}` && filePath === personalPath))) {
+      throw new HttpsError("invalid-argument", "Refresh the workspace and retry the upload.");
+    }
+
     const { planId, quotaBytes } =
       await resolveTenantStorageQuota(tenantId);
 
     const usageRef =
       db.collection("tenantStorageUsage").doc(tenantId);
 
-    const reservationId = safeFinanceId(
-      `${tenantId}_${uid}_${randomUUID()}`,
-    );
+    const reservationId = randomUUID();
 
     const reservationRef =
       db.collection("storageReservations").doc(reservationId);
@@ -7525,6 +7532,8 @@ export const reserveStorageUpload = onCall(
             reservationId,
             tenantId,
             uploaderUid: uid,
+            filePath,
+            expiresAtTimestamp: new Date(reservationExpiresAt),
             fileName,
             folder,
             contentType: contentType || null,

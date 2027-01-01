@@ -91,6 +91,18 @@ service firebase.storage {
         && request.resource.metadata.tenantId == tenantId;
     }
 
+    function reservedUpload(tenant, path) {
+      let id = request.resource.metadata.storageReservationId;
+      let reservation = firestore.get(/databases/(default)/documents/storageReservations/$(id)).data;
+      return id.matches('[a-f0-9-]{36}')
+        && reservation.status == 'reserved'
+        && reservation.uploaderUid == request.auth.uid
+        && reservation.tenantId == tenant
+        && reservation.filePath == path
+        && reservation.reservedBytes == request.resource.size
+        && reservation.expiresAtTimestamp > request.time;
+    }
+
     function resourceOwnedBy(userId) {
       return resource != null
         && resource.metadata != null
@@ -109,13 +121,10 @@ service firebase.storage {
         && request.auth.uid == uploaderUid
         && isTutorOrAdmin()
         && hasTenantMetadata(tenantId, uploaderUid)
+        && reservedUpload(tenantId, 'tenants/' + tenantId + '/uploads/' + uploaderUid + '/' + folder + '/' + fileName)
         && validAllowedUpload();
 
-      allow update: if belongsToTenant(tenantId)
-        && request.auth.uid == uploaderUid
-        && resourceOwnedBy(uploaderUid)
-        && hasTenantMetadata(tenantId, uploaderUid)
-        && validAllowedUpload();
+      allow update: if false;
 
       allow delete: if belongsToTenant(tenantId)
         && (request.auth.uid == uploaderUid || isAdmin())
@@ -134,14 +143,10 @@ service firebase.storage {
         && request.auth.uid == userId
         && isTutorOrAdmin()
         && hasUploaderMetadata(userId)
+        && reservedUpload('tutor_' + userId, 'users/' + userId + '/uploads/' + folder + '/' + fileName)
         && validAllowedUpload();
 
-      allow update: if signedIn()
-        && request.auth.uid == userId
-        && isTutorOrAdmin()
-        && resourceOwnedBy(userId)
-        && hasUploaderMetadata(userId)
-        && validAllowedUpload();
+      allow update: if false;
 
       allow delete: if signedIn()
         && (request.auth.uid == userId || isAdmin())
@@ -196,4 +201,3 @@ service firebase.storage {
     }
   }
 }
-

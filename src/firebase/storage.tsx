@@ -33,6 +33,7 @@ export type UploadResult = {
 };
 
 type ReserveStorageUploadRequest = {
+  filePath: string;
   fileName: string;
   folder: UploadFolder;
   contentType: string;
@@ -288,6 +289,7 @@ export async function uploadFileToStorage({
    */
   const reservationResponse =
     await reserveStorageUploadCallable({
+      filePath,
       fileName: file.name,
       folder,
       contentType,
@@ -315,6 +317,7 @@ export async function uploadFileToStorage({
       {
         contentType,
         customMetadata: {
+          ...(customMetadata ?? {}),
           uploaderUid,
           uploadFolder: folder,
           originalFileName: file.name,
@@ -329,8 +332,6 @@ export async function uploadFileToStorage({
           ...(tenantId
             ? { tenantId }
             : {}),
-
-          ...(customMetadata ?? {}),
         },
       },
     );
