@@ -117,7 +117,7 @@ service firebase.storage {
     match /tenants/{tenantId}/uploads/{uploaderUid}/{folder}/{fileName} {
       allow read: if belongsToTenant(tenantId);
 
-      allow create: if belongsToTenant(tenantId)
+      allow create: if resource == null && belongsToTenant(tenantId)
         && request.auth.uid == uploaderUid
         && isTutorOrAdmin()
         && hasTenantMetadata(tenantId, uploaderUid)
@@ -139,7 +139,7 @@ service firebase.storage {
       allow read: if signedIn()
         && (request.auth.uid == userId || isTutorOrAdmin());
 
-      allow create: if signedIn()
+      allow create: if resource == null && signedIn()
         && request.auth.uid == userId
         && isTutorOrAdmin()
         && hasUploaderMetadata(userId)
