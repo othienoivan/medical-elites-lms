@@ -41,3 +41,19 @@ test('Telegram relay uses a fixed endpoint and rejects a failed acknowledgement'
   assert.equal(await dispatch(req,{...s,send:async()=>new Response('Unknown reference')}),503);
   assert.equal(await dispatch(req,s),200);
 });
+
+test('live routing uses distinct endpoints and sandbox never sends donations to production',async()=>{
+  const s=setup();
+  const donation='ME-DON-learner1-donation_42';
+  assert.equal(await dispatch(request(donation),s),400);
+  assert.equal(s.sent.length,0);
+  const cases=[
+    [ref,'https://us-central1-medical-elites-lms.cloudfunctions.net/flutterwaveCommerceWebhook'],
+    [tg,'https://europe-west1-telegram-membership-portal.cloudfunctions.net/telegramLiveRelay'],
+    [donation,'https://us-central1-medical-elites-lms.cloudfunctions.net/flutterwaveWebhook']
+  ];
+  for(const [id,url] of cases){
+    assert.equal(await dispatch(request(id),{...s,live:true}),200);
+    assert.equal(s.sent.at(-1)[0],url);
+  }
+});

@@ -1238,7 +1238,9 @@ service cloud.firestore {
     match /trendingProducts/{documentId} { allow read: if true; allow create, update, delete: if false; }
     match /marketplacePromotions/{documentId} { allow read: if resource.data.status == 'active' || isPlatformAdmin(); allow create, update, delete: if false; }
     match /marketplaceCoupons/{documentId} {
-      allow read: if resource.data.status == 'active' || isPlatformAdmin() || (signedIn() && resource.data.sellerId == request.auth.uid);
+      // Buyers validate codes through validateMarketplaceCoupon.
+      allow read: if signedIn() && (isPlatformAdmin() ||
+        (hasRole('tutor') && resource.data.sellerId == request.auth.uid));
       allow create, update, delete: if false;
     }
     match /marketplaceCouponRedemptions/{documentId} { allow read, create, update, delete: if false; }

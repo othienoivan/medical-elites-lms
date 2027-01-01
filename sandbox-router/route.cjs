@@ -14,8 +14,17 @@ function matches(a,b) {
 function destination(ref) {
   if(typeof ref!=="string") return null;
   if(/^ME-(COM|MKT)-[a-zA-Z0-9_-]{1,8}-[a-f0-9]{18}$/.test(ref)) return "lms";
+  if(/^ME-DON-[a-zA-Z0-9_-]{1,8}-[a-zA-Z0-9_-]{1,40}$/.test(ref)) return "donation";
   if(/^ME-/.test(ref)) return null;
   return /^[a-zA-Z0-9_-]{32}$/.test(ref) ? "telegram" : null;
+}
+
+function target(route,relay,live) {
+  if(relay) return telegram;
+  if(route==="telegram") return live
+    ? "https://europe-west1-telegram-membership-portal.cloudfunctions.net/telegramLiveRelay" : bridge;
+  if(route==="donation") return "https://us-central1-medical-elites-lms.cloudfunctions.net/flutterwaveWebhook";
+  return live ? "https://us-central1-medical-elites-lms.cloudfunctions.net/flutterwaveCommerceWebhook" : lms;
 }
 
 async function dispatch(req, options) {
@@ -35,7 +44,7 @@ async function dispatch(req, options) {
   const data=event?.data;
   const ref=data?.tx_ref??data?.reference;
   const route=destination(ref);
-  if(!route || (relay && route!=="telegram")) return 400;
+  if(!route || (route==="donation" && options.live!==true) || (relay && route!=="telegram")) return 400;
   const id=String(data.id??"");
   if(!health && !/^[1-9][0-9]{0,19}$/.test(id)) return 400;
   if(!health && data.status && data.status!=="successful") return 204;
@@ -48,12 +57,12 @@ async function dispatch(req, options) {
   let ok=false;
   try {
     if(!health && !relay && !await verify(id,ref))return 503;
-    const url=relay?telegram:route==="lms"?lms:bridge;
+    const url=target(route,relay,options.live===true);
     const response=await send(url,{method:"POST",body:raw,redirect:"error",
       headers:{"content-type":"application/json","flutterwave-signature":signature(raw,outgoing(route))},
       signal:AbortSignal.timeout(relay?15000:35000)});
     const reply=(await response.text()).trim();
-    ok=response.status===200 && ((health && route==="lms" && reply==="Ignored") || reply==="OK" || (!relay && route==="lms" && reply==="Already processed"));
+    ok=response.status===200 && ((health && route==="lms" && reply==="Ignored") || reply==="OK" || (!relay && route!=="telegram" && reply==="Already processed"));
     return ok?200:503;
   } finally {
     if(!health && !relay)await finish(receipt,ok);
