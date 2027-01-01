@@ -40,3 +40,15 @@ Deploy the application from the repository root in the following order, checking
 ## Rollback
 
 Stop new checkouts before reverting payment handling. Restore the previous dashboard URL, signature configuration and preferences as one operation. Verify delivery to the original service. Restore the previous hosting release and unchanged prior ruleset if required, preserving coupon privacy. Keep the direct-aware handlers and recovery job available for outstanding orders. Never replay direct settlements into a legacy wallet handler. Reconcile pending payments against provider records before resuming sales. Preserve orders, journals, receipts and subscription history. Do not delete or reset payment data as part of rollback.
+
+## Learning upload release gate
+
+The new client sends filePath to reserveStorageUpload. Older clients cannot reserve files with the new handler. Schedule a coordinated cutover, drain active uploads, publish the new client first and require a refresh. Verify the candidate against the active bucket rules, preserving examination paths. Deploy reserveStorageUpload, onStorageObjectFinalized and onStorageObjectDeleted together with the reviewed Storage rules. Restore those components together on rollback. Verify cancellation and expiry accounting before enabling sales. Expiry denies stale uploads but does not itself release reserved bytes.
+
+In a disposable checkout, build Functions and install @firebase/rules-unit-testing compatible with the installed Firebase SDK. Run the following against local emulators.
+
+```sh
+firebase emulators:exec --project demo-me-quota --only firestore,storage 'node scripts/check-plan-limits.cjs && node scripts/check-upload-rules.cjs'
+```
+
+Confirm both namespaces accept an exact reservation and deny a mismatched path, byte count, tenant, owner, expired or cancelled reservation, missing reservation and overwrite. Repeat on an isolated staging bucket before release. The quota test calls the daily limiter directly and simulates duplicate finalize events. It does not call a paid AI provider.
