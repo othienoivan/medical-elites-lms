@@ -1,4 +1,4 @@
-import { codeOf, discountFor, nextMonth, splitFor, tier, TIERS, validClaim } from "./marketplacePolicy";
+import { directBreakdown, codeOf, discountFor, nextMonth, splitFor, tier, TIERS, validClaim } from "./marketplacePolicy";
 import { ownershipHandler } from "./examOwnership";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
@@ -1011,6 +1011,7 @@ type CommerceCheckoutData = {
 };
 
 type FlutterwaveVerifyData = {
+  amount_settled?: number;
   id?: number;
   tx_ref?: string;
   status?: string;
@@ -1536,6 +1537,11 @@ async function fulfilCommerceOrder(orderRef: FirebaseFirestore.DocumentReference
   await db.runTransaction(async transaction => {
     const freshOrder = await transaction.get(orderRef);
     if (freshOrder.get("status") === "fulfilled") return;
+    const gross = Number(freshOrder.get("amount.amount"));
+    const settled = verified.amount_settled;
+    const currency = freshOrder.get("amount.currency");
+    const breakdown = directBreakdown(gross, Number(verified.amount)===gross ? settled : undefined,
+      currency, freshOrder.get("allocations") ?? [], freshOrder.get("items") ?? []);
     const subscriptionTenantId = freshOrder.get("purpose") === "subscription" ? financeText(freshOrder.get("tenantId"), 128) : "";
     const subscriptionRef = subscriptionTenantId ? db.collection("subscriptions").doc(subscriptionTenantId) : null;
     const existingSubscription = subscriptionRef ? await transaction.get(subscriptionRef) : null;
@@ -1549,6 +1555,10 @@ async function fulfilCommerceOrder(orderRef: FirebaseFirestore.DocumentReference
       transaction.update(orderRef,{couponRecorded:true});
       transaction.set(db.collection("marketplaceCoupons").doc(couponId),{redemptions:FieldValue.increment(1),updatedAt:FieldValue.serverTimestamp()},{merge:true});
       transaction.set(db.collection("marketplaceCouponRedemptions").doc(safeFinanceId(couponId+"_"+buyerUid)),{couponId,buyerUid,orderId:txRef,count:FieldValue.increment(1),discountAmount:freshOrder.get("discountAmount"),updatedAt:FieldValue.serverTimestamp()},{merge:true});
+    }
+    if (breakdown.size) {
+      transaction.update(orderRef, { gatewayNet: settled, gatewayFee: Math.round((gross-settled!)*100)/100,
+        directEarnings: Array.from(breakdown, ([productId, amounts]) => ({ productId, ...amounts })) });
     }
     transaction.set(paymentRef, { status: "successful", providerTransactionId: transactionId, providerReference: verified.flw_ref ?? txRef, verifiedAmount: verified.amount ?? null, verifiedCurrency: verified.currency ?? null, paymentType: verified.payment_type ?? null, paidAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     transaction.set(paymentIntentRef, { status: "successful", providerTransactionId: transactionId, providerReference: verified.flw_ref ?? txRef, verifiedAmountMinor: Math.round(Number(verified.amount ?? 0) * 100), verifiedCurrency: verified.currency ?? null, paidAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
@@ -1612,7 +1622,7 @@ async function fulfilCommerceOrder(orderRef: FirebaseFirestore.DocumentReference
         const expiresAt = accessType === "fixed_term" && accessDays > 0 ? new Date(Date.now() + accessDays * 86400000).toISOString() : null;
         transaction.set(db.collection("commerceEntitlements").doc(entitlementId), { customerUid, productId, orderId: txRef, status: "active", accessType, expiresAt, grantedAt: FieldValue.serverTimestamp(), createdAt: FieldValue.serverTimestamp() }, { merge: true });
         transaction.set(db.collection("productEntitlements").doc(entitlementId), { customerUid, productId, orderId: txRef, status: "active", accessType, expiresAt, startsAt: FieldValue.serverTimestamp(), createdAt: FieldValue.serverTimestamp() }, { merge: true });
-        transaction.set(db.collection("marketplacePurchases").doc(`${txRef}_${productId}`), { customerUid, orderId: txRef, productId, sellerId: financeText(item.sellerId, 128), institutionId: financeText(item.institutionId, 128) || null, amount: item.price ?? null, entitlementId, status: "active", createdAt: FieldValue.serverTimestamp() });
+        transaction.set(db.collection("marketplacePurchases").doc(`${txRef}_${productId}`), { customerUid, orderId: txRef, productId, sellerId: financeText(item.sellerId, 128), institutionId: financeText(item.institutionId, 128) || null, amount: item.price ?? null, directEarnings: breakdown.get(productId) ?? null, entitlementId, status: "active", createdAt: FieldValue.serverTimestamp() });
         transaction.set(db.collection("marketplaceEnrollments").doc(entitlementId), { customerUid, productId, orderId: txRef, linkedResourceIds: Array.isArray(item.linkedResourceIds) ? item.linkedResourceIds : [], productType: financeText(item.type, 40), status: "active", enrolledAt: FieldValue.serverTimestamp(), createdAt: FieldValue.serverTimestamp() }, { merge: true });
         transaction.set(db.collection("marketplaceProducts").doc(productId), { salesCount: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
         const linkedIds: string[] = Array.isArray(item.linkedResourceIds) ? (item.linkedResourceIds as unknown[]).filter((value: unknown): value is string => typeof value === "string") : [];
@@ -1648,17 +1658,22 @@ export const flutterwaveCommerceWebhook = onRequest(
     const body = request.body as { event?: string; type?: string; data?: Record<string, unknown> };
     const eventData = body.data ?? {};
     const txRef = financeText(eventData.tx_ref ?? eventData.reference, 180);
-    const transactionId = financeText(eventData.id, 80);
+    const transactionId = Number.isSafeInteger(eventData.id) ? String(eventData.id) : financeText(eventData.id, 80);
     if (!txRef || !transactionId) { response.status(200).send("Ignored"); return; }
+    if(!/^[a-zA-Z0-9_-]+$/.test(txRef)||!/^\d+$/.test(transactionId)){response.status(400).send("Invalid reference");return;}
     const receiptRef = db.collection("webhookReceipts").doc(`commerce_flutterwave_${transactionId}`);
-    const webhookEventRef = db.collection("paymentWebhookEvents").doc(`flutterwave_${transactionId}`);
-    await webhookEventRef.set({ provider: "flutterwave", providerEventId: transactionId, externalReference: txRef, eventType: body.event ?? body.type ?? null, signatureVerified: true, processingStatus: "received", retryCount: FieldValue.increment(1), receivedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     const receipt = await receiptRef.get();
     if (receipt.get("processed") === true) { response.status(200).send("Already processed"); return; }
     const orderRef = db.collection("commerceOrders").doc(txRef);
     if (!(await orderRef.get()).exists) { response.status(200).send("Unknown reference"); return; }
+    const webhookEventRef = db.collection("paymentWebhookEvents").doc(`flutterwave_${transactionId}`);
+    await webhookEventRef.set({ provider: "flutterwave", providerEventId: transactionId, externalReference: txRef, eventType: body.event ?? body.type ?? null, signatureVerified: true, processingStatus: "received", retryCount: FieldValue.increment(1), receivedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     try {
       const verified = await verifyFlutterwaveTransaction(transactionId);
+      if(verified.tx_ref!==txRef || String(verified.id)!==transactionId || verified.status!=="successful"){
+        response.status(200).send("Ignored unrelated or unsuccessful payment");
+        return;
+      }
       await fulfilCommerceOrder(orderRef, transactionId, verified, body.event ?? body.type ?? "unknown");
       await Promise.all([
         receiptRef.set({ provider: "flutterwave", transactionId, txRef, processed: true, receivedAt: FieldValue.serverTimestamp(), event: body.event ?? body.type ?? null }, { merge: true }),
@@ -1671,7 +1686,7 @@ export const flutterwaveCommerceWebhook = onRequest(
         receiptRef.set({ provider: "flutterwave", transactionId, txRef, processed: false, failedAt: FieldValue.serverTimestamp(), event: body.event ?? body.type ?? null }, { merge: true }),
         webhookEventRef.set({ processingStatus: "failed", lastError: error instanceof Error ? error.message : "Unknown webhook processing error", failedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() }, { merge: true }),
       ]);
-      response.status(200).send("Verification failed");
+      response.status(503).send("Verification failed");
     }
   }
 );
@@ -2535,6 +2550,7 @@ export const getTutorMarketplaceAnalytics = onCall(
 
     const activePurchases = purchases.filter((row) => String(row.status ?? "active") === "active");
     const refundedPurchases = purchases.filter((row) => ["refunded", "revoked"].includes(String(row.status ?? "")));
+    const directTotals = {seller:0, fee:0, platform:0, lines:0, flatLines:0};
     const revenueByCurrency: Record<string, number> = {};
     const uniqueCustomers = new Set<string>();
     const productStats = new Map<string, { sales: number; revenue: number; currency: string; customers: Set<string> }>();
@@ -2542,6 +2558,14 @@ export const getTutorMarketplaceAnalytics = onCall(
       const amount = row.amount as { amount?: unknown; currency?: unknown } | undefined;
       const numeric = Math.max(0, Number(amount?.amount ?? 0));
       const currency = financeText(amount?.currency, 3) || "UGX";
+      const direct = row.directEarnings as {seller:number;fee:number|null;platform:number|null}|undefined;
+      if(currency==="UGX" && direct && Number.isFinite(direct.seller)){
+        directTotals.lines++;
+        directTotals.seller+=direct.seller;
+        if(direct.fee===null) directTotals.flatLines++;
+        else directTotals.fee+=direct.fee;
+        directTotals.platform+=direct.platform??0;
+      }
       revenueByCurrency[currency] = (revenueByCurrency[currency] ?? 0) + numeric;
       const customerUid = financeText(row.customerUid, 128); if (customerUid) uniqueCustomers.add(customerUid);
       const productId = financeText(row.productId, 180);
@@ -2566,7 +2590,7 @@ export const getTutorMarketplaceAnalytics = onCall(
         orders: activePurchases.length,
         customers: uniqueCustomers.size,
         refunds: refundedPurchases.length,
-        revenueByCurrency,
+        revenueByCurrency, directTotals,
       },
       products: products.map((product) => {
         const stat = productStats.get(String(product.id));

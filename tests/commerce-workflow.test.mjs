@@ -132,3 +132,37 @@ test('stale preview cannot turn free access into a charge or reserve a coupon',a
   assert.equal(payments.length,0);
   assert.equal([...docs.keys()].some(k=>k.startsWith('couponReservations/')),false);
 });
+
+test('direct earnings use the gateway net for a percentage route, never gross or wallet',()=>{
+  const route={sellerId:'tutor',commission:15,direct:true,seller:8500};
+  const items=[{productId:'p',sellerId:'tutor',price:{amount:10000}}];
+  const net=(v,link=route)=>policy.directBreakdown(10000,v,'UGX',[link],items);
+  assert.deepEqual(net(9620).get('p'),{fee:380,platform:1443,seller:8177});
+  for(const v of [0,-1,undefined,null,NaN,10001])assert.equal(net(v).size,0);
+  assert.equal(net(9620,{...route,direct:false}).size,0);
+  const cart=[...items,{productId:'q',sellerId:'tutor',price:{amount:1}}];
+  const rows=[...policy.directBreakdown(10001,9620,'UGX',[route],cart).values()];
+  assert.equal(rows.reduce((v,x)=>v+Math.round(x.seller*100),0),817700);
+  cart[1].sellerId='other';
+  const mixed=policy.directBreakdown(10001,9620,'UGX',[route,{sellerId:'other',direct:false}],cart);
+  assert.deepEqual(mixed.get('p'),{fee:null,platform:null,seller:8500});
+  assert.equal(mixed.size,1);
+});
+
+test('AI rate enforcement and storage resolve active, expired, and unlimited plans',async()=>{
+  const wanted=['consumeRateLimit','consumeMediDailyLimit','resolveTenantStorageQuota','billingTier','financeText'];
+  const part=file.statements.filter(n=>wanted.includes(n.name?.text)).map(n=>n.getText()).join('\n');
+  for(const [planId,active,limit,bytes] of [['tutor_free',false,10,500*1024**2],['tutor_plus',true,100,10*1024**3],['tutor_pro',true,-1,-1],['tutor_pro',false,10,500*1024**2]]){
+    const record={customerUid:'user',planId,status:'active',currentPeriodEnd:new Date(Date.now()+(active?1:-1)*86400000).toISOString()};
+    const snap={exists:true,get:k=>record[k]};
+    let count=0;
+    const db={collection:()=>({doc:()=>({get:async()=>snap})}),runTransaction:fn=>fn({get:async()=>({exists:true,get:()=>count}),set:(_,v)=>{count=v.count}})};
+    const env={db,findTutorSubscription:async()=>snap,...policy,HttpsError,FieldValue:{serverTimestamp:()=>0}};
+    const api={};
+    new Function('exports',...Object.keys(env),js(part+'\nexport {consumeMediDailyLimit,resolveTenantStorageQuota};'))(api,...Object.values(env));
+    assert.equal((await api.resolveTenantStorageQuota('tutor_user')).quotaBytes,bytes);
+    for(let i=0;i<(limit<0?105:limit);i++)await api.consumeMediDailyLimit('user','tutor');
+    if(limit>0)await assert.rejects(api.consumeMediDailyLimit('user','tutor'),{code:'resource-exhausted'});
+    else assert.equal(count,0);
+  }
+});
