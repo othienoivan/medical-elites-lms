@@ -47,6 +47,9 @@ function ProductDetails() {
   const [paymentMethod, setPaymentMethod] = useState<MarketplacePaymentMethod | null>(null);
   const [phone, setPhone] = useState("");
   const submitting = useRef(false);
+  const [guestEmail,setGuestEmail]=useState("");
+  const [guestName,setGuestName]=useState("");
+  const [applying,setApplying]=useState(false);
   const [couponCode, setCouponCode] = useState("");
   const [couponSummary, setCouponSummary] = useState<{ discountAmount: number; totalAmount: number; currency: string } | null>(null);
   const [related, setRelated] = useState<MarketplaceProduct[]>([]);
@@ -136,19 +139,16 @@ function ProductDetails() {
   const handleBuyNow = async (event: FormEvent) => {
     event.preventDefault();
     if (submitting.current) return;
-    if (!currentUser) {
-      navigate("/login");
-      return;
-    }
-    if (product.sellerId === currentUser.uid) {
+    if(couponCode.trim()&&!couponSummary){setMessage("Apply the coupon or clear the code before continuing.");return;}
+    if (currentUser && product.sellerId === currentUser.uid) {
       setMessage("You cannot purchase your own product.");
       return;
     }
-    if (!paymentMethod) {
+    if (!paymentMethod && couponSummary?.totalAmount!==0) {
       setMessage("Choose Bank card or Mobile Money before continuing.");
       return;
     }
-    if (paymentMethod === "mobile_money" && !phone.trim()) {
+    if (paymentMethod === "mobile_money" && !phone.trim() && couponSummary?.totalAmount!==0) {
       setMessage("Enter your Mobile Money number.");
       return;
     }
@@ -158,10 +158,12 @@ function ProductDetails() {
     try {
       const result = await MarketplaceCommerceService.buyProduct({
         productId: product.id,
-        paymentMethod,
+        paymentMethod: couponSummary?.totalAmount===0?"card":paymentMethod??"card",
+        ...(!currentUser?{email:guestEmail.trim(),fullName:guestName.trim()}:{}),
         phoneNumber: paymentMethod === "mobile_money" ? phone.trim() : undefined,
         returnUrl: `${window.location.origin}/student/purchases?payment=complete`,
         idempotencyKey: crypto.randomUUID(),
+        expectedTotal: couponSummary?.totalAmount ?? product.price.amount,
         couponCode: couponCode.trim().toUpperCase() || undefined,
       });
       window.location.assign(result.checkoutUrl);
@@ -175,10 +177,11 @@ function ProductDetails() {
   const handleApplyCoupon = async () => {
     if (!couponCode.trim()) { setCouponSummary(null); setMessage("Enter a coupon code."); return; }
     try {
+      setApplying(true);
       const result = await MarketplaceCommerceService.validateCoupon({ code: couponCode.trim().toUpperCase(), productId: product.id });
       setCouponSummary(result);
       setMessage(`Coupon ${result.code} applied.`);
-    } catch (cause) { setCouponSummary(null); setMessage(cause instanceof Error ? cause.message : "Unable to apply coupon."); }
+    } catch (cause) { setCouponSummary(null); setMessage(cause instanceof Error ? cause.message : "Unable to apply coupon."); } finally {setApplying(false);}
   };
 
   const handleToggleWishlist = async () => {
@@ -345,17 +348,23 @@ function ProductDetails() {
               <>
                 <div className="mt-5 rounded-xl bg-slate-50 p-3">
                   <label className="text-xs font-black uppercase text-slate-600">Coupon code</label>
-                  <div className="mt-2 flex gap-2"><input value={couponCode} onChange={(e)=>{setCouponCode(e.target.value.toUpperCase());setCouponSummary(null);setMessage(null);}} className="min-w-0 flex-1 rounded-lg border bg-white px-3 py-2" placeholder="Enter code" aria-label="Coupon code"/><button type="button" onClick={() => void handleApplyCoupon()} className="rounded-lg border border-brand-primary px-3 py-2 text-sm font-black text-brand-link">Apply</button></div>
+                  <div className="mt-2 flex gap-2"><input disabled={applying||buying} maxLength={40} value={couponCode} onChange={(e)=>{setCouponCode(e.target.value.toUpperCase());setCouponSummary(null);setMessage(null);}} className="min-w-0 flex-1 rounded-lg border bg-white px-3 py-2" placeholder="Enter code" aria-label="Coupon code"/><button disabled={applying||buying} type="button" onClick={() => couponSummary ? (setCouponCode(""),setCouponSummary(null),setMessage(null)) : void handleApplyCoupon()} className="rounded-lg border border-brand-primary px-3 py-2 text-sm font-black text-brand-link">{applying?"Checking…":couponSummary?"Remove":"Apply"}</button></div>
                 </div>
                 <form onSubmit={handleBuyNow} className="mt-5 space-y-4">
-                  <PaymentMethodSelector method={paymentMethod} onMethodChange={method => { setPaymentMethod(method); setMessage(null); }} phone={phone} onPhoneChange={setPhone} disabled={buying}/>
+                  {!currentUser && <fieldset className="grid gap-3">
+                    <legend className="font-bold">Guest checkout</legend>
+                    <label>Full name<input autoComplete="name" required className="input w-full" value={guestName} onChange={e=>setGuestName(e.target.value)}/></label>
+                    <label>Email for purchase access<input autoComplete="email" required type="email" className="input w-full" value={guestEmail} onChange={e=>setGuestEmail(e.target.value)}/></label>
+                    <p className="text-sm text-slate-600">After checkout, sign in or register with this email to access your purchase.</p>
+                  </fieldset>}
+                  {couponSummary?.totalAmount!==0 && <PaymentMethodSelector method={paymentMethod} onMethodChange={method => { setPaymentMethod(method); setMessage(null); }} phone={phone} onPhoneChange={setPhone} disabled={buying}/>}
                   <button
                     type="submit"
-                    disabled={buying || !paymentMethod || (paymentMethod === "mobile_money" && !phone.trim())}
+                    disabled={buying || applying || (couponSummary?.totalAmount!==0 && (!paymentMethod || (paymentMethod === "mobile_money" && !phone.trim())))}
                     className="flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-brand-primary px-5 py-4 font-bold text-brand-on-primary disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     <ShoppingCart size={20} />
-                    {buying ? "Opening secure checkout…" : "Buy now"}
+                    {buying ? "Opening secure checkout…" : couponSummary?.totalAmount===0?"Claim free access":"Buy now"}
                   </button>
                 </form>
 

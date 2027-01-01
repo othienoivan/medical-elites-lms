@@ -1,3 +1,4 @@
+import {SellerSettlement} from "../../components/marketplace/SettlementSetup";
 import { useEffect, useMemo, useState } from "react";
 import {
   BarChart3,
@@ -83,6 +84,7 @@ export default function TutorCommerceDashboardPage() {
       subtitle="Manage products, sales and your tutor business."
     >
       <div className="space-y-6">
+        <SellerSettlement/>
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-white p-5">
           <div>
             <h2 className="text-xl font-black text-slate-900">

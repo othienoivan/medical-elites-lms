@@ -1,0 +1,134 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash,randomUUID} from 'node:crypto';
+import ts from 'typescript';
+
+const read=p=>readFileSync(p,'utf8');
+const source=read('functions/src/index.ts');
+const js=src=>ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+class HttpsError extends Error {constructor(code,message){super(message);this.code=code}}
+function moduleFrom(path,imports={}){
+  const exports={};
+  new Function('exports','require',js(read('functions/src/'+path+'.ts')))(exports,n=>imports[n]);
+  return exports;
+}
+const tiers=moduleFrom('tiers');
+const policy=moduleFrom('marketplacePolicy',{'./tiers':tiers,'firebase-functions/v2/https':{HttpsError}});
+test('hardcoded plan prices, daily allowances, bytes and fee conservation',()=>{
+  assert.deepEqual(Object.values(tiers.TIERS).map(t=>[t.price,t.ai,t.storage,t.commission]),[
+    [0,10,500*1024**2,30],[99000,100,10*1024**3,15],[299000,-1,-1,5]]);
+  for(const rate of [30,15,5])for(const v of [0,1,25,9999,12345]){
+    const {seller,platform}=policy.splitFor(v,rate);
+    assert.equal(seller+platform,v);
+    assert.equal(platform,Math.round(v*rate/100));
+  }
+  assert.equal(tiers.tier('constructor'),undefined);
+  assert.equal(policy.nextMonth(new Date('2028-01-31T12:00Z')).toISOString(),'2028-02-29T12:00:00.000Z');
+});
+test('discounts cannot exceed the subtotal and use whole UGX',()=>{
+  assert.equal(policy.discountFor(155,'percentage',10,0),16);
+  assert.equal(policy.discountFor(155,'percentage',100,0),155);
+  assert.equal(policy.discountFor(155,'fixed',999,0),155);
+  assert.equal(policy.discountFor(500,'fixed',400,50),50);
+  for(const v of [-1,NaN,Infinity,101])assert.throws(()=>policy.discountFor(100,'percentage',v,0));
+  assert.throws(()=>policy.codeOf('BAD/PATH'));
+});
+test('guest identity requires the verified billing address',()=>{
+  assert.equal(policy.validClaim('Buyer@example.com','buyer@example.com',true),true);
+  assert.equal(policy.validClaim('buyer@example.com','other@example.com',true),false);
+  assert.equal(policy.validClaim('buyer@example.com','buyer@example.com',false),false);
+});
+const names=['financeText','safeFinanceId','resolveMarketplaceCoupon','reserveDiscount','cartCoupon','settlement','guestKey','releaseDiscount','fulfilCommerceOrder','validateMarketplaceCoupon','createCommerceCheckout','reconcileCommercePayment'];
+const file=ts.createSourceFile('index.ts',source,ts.ScriptTarget.Latest,true);
+const slice=file.statements.filter(n=>names.includes(n.name?.text??n.declarationList?.declarations[0]?.name?.text)).map(n=>n.getText()).join('\n');
+function fixture(){
+  const docs=new Map(),payments=[];
+  function doc(path){
+    const value=docs.get(path);
+    const obj={id:path.split('/').pop(),path,exists:!!value,
+      get:k=>k.split('.').reduce((v,k)=>v?.[k],value),
+      updateTime:{toDate:()=>new Date(1000)},set:async data=>write(path,data)};
+    return obj;
+  }
+  function write(path,data){
+    const v=docs.get(path)||{};
+    for(const [k,x] of Object.entries(data))v[k]=x?.inc!=null?(v[k]??0)+x.inc:x;
+    docs.set(path,v);
+  }
+  const tx={get:async ref=>doc(ref.path),set:(r,v)=>write(r.path,v),update:(r,v)=>write(r.path,v),create:(r,v)=>{assert(!docs.has(r.path));write(r.path,v)}};
+  const db={collection:c=>({doc:(id=randomUUID())=>({...doc(c+'/'+id),get:async()=>doc(c+'/'+id)}),
+    where:(k,_,v)=>({get:async()=>({docs:[...docs.keys()].filter(p=>p.startsWith(c+'/')&&docs.get(p)[k]===v).map(doc)})})}),runTransaction:fn=>fn(tx)};
+  const item={productId:'p',tutorId:'tutor',amount:10000,currency:'UGX',title:'Book'};
+  docs.set('marketplaceCoupons/SAVE',{code:'SAVE',sellerId:'tutor',status:'active',scope:'store',currency:'UGX',value:20,type:'percentage',usageLimit:1});
+  const env={db,...policy,onCall:(_,fn)=>fn,HttpsError,createHash,randomUUID,financeCurrency:x=>x,
+    resolveCommerceItem:async()=>item,billingTier:async()=>tiers.TIERS.tutor_free,consumeRateLimit:async()=>{},
+    financeProfile:async()=>({get:()=>null}),syntheticFinanceProfile:()=>({get:()=>null}),
+    getAuth:()=>({getUserByEmail:async()=>null}),claimFinanceCommand:async()=>doc('commands/'+randomUUID()),
+    safeCommerceReturnUrl:()=> 'https://example.test/student/purchases',
+    FieldValue:{serverTimestamp:()=>123,increment:inc=>({inc})},FLUTTERWAVE_SECRET_KEY:{value:()=>'fake'},
+    fetch:async(_,options)=>{payments.push(JSON.parse(options.body));return{ok:true,json:async()=>({status:'success',data:{link:'https://checkout.flutterwave.com/fake'}})}},
+    verifyFlutterwaveTransaction:async()=>({status:'successful',tx_ref:payments[0].tx_ref,currency:'UGX',amount:8000}),
+    automaticallyDistributeMarketplaceRevenue:async()=>{}};
+  const api={};
+  new Function('exports',...Object.keys(env),js(slice+'\nexport {cartCoupon,settlement,reserveDiscount,fulfilCommerceOrder};'))(api,...Object.values(env));
+  const guest={rawRequest:{ip:'test'},data:{code:' save ',couponCode:'SAVE',purpose:'marketplace',productId:'p',email:'guest@example.com',fullName:'Test',paymentMethod:'card'}};
+  return {api,docs,payments,guest};
+}
+test('guest preview, discounted checkout, verified claim and idempotent replay',async()=>{
+  const {api,docs,payments,guest}=fixture();
+  const preview=await api.validateMarketplaceCoupon(guest);
+  assert.equal(preview.totalAmount,8000);
+  const order=await api.createCommerceCheckout(guest);
+  assert.equal(payments[0].amount,8000);
+  assert.match(payments[0].redirect_url,/marketplace\/claim/);
+  assert.equal(docs.get('commerceOrders/'+order.transactionReference).items[0].price.amount,8000);
+  assert.equal(payments[0].subaccounts,undefined);
+  const claim={auth:{uid:'buyer',token:{email:'guest@example.com',email_verified:false}},data:{transactionReference:order.transactionReference,transactionId:'100'}};
+  await assert.rejects(api.reconcileCommercePayment(claim),{code:'permission-denied'});
+  assert(!docs.has('commerceEntitlements/buyer_p'));
+  claim.auth.token.email_verified=true;
+  await api.reconcileCommercePayment(claim);
+  await api.reconcileCommercePayment(claim);
+  assert.equal(docs.get('commerceEntitlements/buyer_p').status,'active');
+  assert.equal(docs.get('marketplaceCoupons/SAVE').redemptions,1);
+  assert.equal(docs.get('marketplaceProducts/p').salesCount,1);
+});
+test('limited coupons are reserved before requesting a second payment',async()=>{
+  const {api,payments,guest}=fixture();
+  await api.createCommerceCheckout(guest);
+  await assert.rejects(api.createCommerceCheckout({...guest,data:{...guest.data,email:'second@example.com'}}),{code:'resource-exhausted'});
+  assert.equal(payments.length,1);
+});
+test('100 percent guest redemption skips the gateway and requires a verified claim',async()=>{
+  const {api,docs,payments,guest}=fixture();
+  docs.get('marketplaceCoupons/SAVE').value=100;
+  const order=await api.createCommerceCheckout(guest);
+  assert.equal(payments.length,0);
+  assert.equal(docs.get('commerceOrders/'+order.transactionReference).status,'paid_unclaimed');
+  const claim={auth:{uid:'buyer',token:{email:'guest@example.com',email_verified:true}},data:{transactionReference:order.transactionReference,transactionId:'coupon-'+order.transactionReference}};
+  await api.reconcileCommercePayment(claim);
+  assert.equal(docs.get('marketplaceCoupons/SAVE').redemptions,1);
+  assert.equal(docs.get('commerceEntitlements/buyer_p').status,'active');
+});
+test('cart discount applies to eligible items only, mixed sellers use separate payout routes',async()=>{
+  const {api,docs}=fixture();
+  const lines=['tutor','other','tutor'].map((sellerId,i)=>({productId:'p'+i,sellerId,price:{amount:100,currency:'UGX'}}));
+  docs.get('marketplaceCoupons/SAVE').scope='product';
+  docs.get('marketplaceCoupons/SAVE').targetId='p0';
+  const result=await api.cartCoupon(lines,'SAVE','buyer');
+  assert.equal(result.totalAmount,280);
+  assert.deepEqual(lines.map(l=>l.price.amount),[80,100,100]);
+  docs.set('sellerSettlementAccounts/tutor',{sellerId:'tutor',status:'verified',subaccountId:'RS_TEST'});
+  const split=await api.settlement(lines);
+  assert.equal(split.subaccounts.length,1);
+  assert.equal(split.subaccounts[0].transaction_charge,126);
+  assert.equal(split.allocations[1].direct,false);
+  assert.equal((await api.settlement([lines[0]])).subaccounts[0].transaction_charge,0.3);
+});
+test('stale preview cannot turn free access into a charge or reserve a coupon',async()=>{
+  const {api,docs,payments,guest}=fixture();
+  await assert.rejects(api.createCommerceCheckout({...guest,data:{...guest.data,expectedTotal:0}}),{code:'failed-precondition'});
+  assert.equal(payments.length,0);
+  assert.equal([...docs.keys()].some(k=>k.startsWith('couponReservations/')),false);
+});

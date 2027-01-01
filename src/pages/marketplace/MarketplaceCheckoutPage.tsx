@@ -21,6 +21,16 @@ function Checkout({ uid, name, initialEmail }: { uid: string; name: string; init
   const [email, setEmail] = useState(initialEmail);
   const [phone, setPhone] = useState("");
   const [method, setMethod] = useState<MarketplacePaymentMethod | null>(null);
+  const [code,setCode]=useState("");
+  const [discount,setDiscount]=useState<{discountAmount:number;totalAmount:number}|null>(null);
+  const [checking,setChecking]=useState(false);
+  async function apply(){
+    if(discount){setCode("");setDiscount(null);setError(null);return;}
+    setChecking(true);setError(null);
+    try{setDiscount(await MarketplaceCommerceService.validateCoupon({code,cart:true}));}
+    catch(e){setError(e instanceof Error?e.message:"Coupon could not be checked.");}
+    finally{setChecking(false);}
+  }
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const submitting = useRef(false);
@@ -39,12 +49,13 @@ function Checkout({ uid, name, initialEmail }: { uid: string; name: string; init
   async function checkout(event: FormEvent) {
     event.preventDefault();
     if (!cart?.items.length || submitting.current || mixedCurrency) return;
-    if (!method) { setError("Choose Bank card or Mobile Money before continuing."); return; }
-    if (method === "mobile_money" && !phone.trim()) { setError("Enter your Mobile Money number."); return; }
+    if(code.trim()&&!discount){setError("Apply the coupon or remove the code first.");return;}
+    if (!method && discount?.totalAmount!==0) { setError("Choose Bank card or Mobile Money before continuing."); return; }
+    if (method === "mobile_money" && !phone.trim() && discount?.totalAmount!==0) { setError("Enter your Mobile Money number."); return; }
     submitting.current = true; setSaving(true); setError(null);
     try {
       const result = await MarketplaceCommerceService.checkout({
-        fullName, email, phoneNumber: method === "mobile_money" ? phone.trim() : undefined, paymentMethod: method,
+        fullName, email, phoneNumber: method === "mobile_money" ? phone.trim() : undefined, paymentMethod: discount?.totalAmount===0?"card":method??"card",expectedTotal:discount?.totalAmount ?? total,couponCode:discount?code:undefined,
         returnUrl: `${window.location.origin}/marketplace/orders?payment=complete`,
         idempotencyKey: `cart-${uid}-${Date.now()}`,
       });
@@ -65,14 +76,18 @@ function Checkout({ uid, name, initialEmail }: { uid: string; name: string; init
           <fieldset disabled={saving} className="mt-5 grid gap-5">
             <label className="grid gap-2 text-sm font-semibold text-slate-700">Full name<input required autoComplete="name" className="input" value={fullName} onChange={e => setFullName(e.target.value)}/></label>
             <label className="grid gap-2 text-sm font-semibold text-slate-700">Email<input required type="email" autoComplete="email" className="input" value={email} onChange={e => setEmail(e.target.value)}/></label>
-            <PaymentMethodSelector method={method} onMethodChange={value => { setMethod(value); setError(null); }} phone={phone} onPhoneChange={setPhone} disabled={saving}/>
+            <label className="font-semibold">Coupon code</label>
+            <div className="flex gap-2"><input aria-label="Coupon code" disabled={checking} maxLength={40} className="input min-w-0 flex-1" value={code} onChange={e=>{setCode(e.target.value.toUpperCase());setDiscount(null);setError(null);}}/>
+              <button type="button" disabled={checking||!code.trim()} className="font-bold text-brand-link" onClick={()=>void apply()}>{checking?"Checking…":discount?"Remove":"Apply"}</button></div>
+            {discount&&currency&&<p role="status" className="font-bold text-emerald-700">You save {money(discount.discountAmount,currency)}</p>}
+            {discount?.totalAmount!==0 && <PaymentMethodSelector method={method} onMethodChange={value => { setMethod(value); setError(null); }} phone={phone} onPhoneChange={setPhone} disabled={saving}/>}
             {error && <p role="alert" className="rounded-xl bg-red-50 p-4 text-sm text-red-700">{error}</p>}
             {mixedCurrency && <p role="alert" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">Your cart contains multiple currencies. Return to the cart and keep items in one currency.</p>}
-            <button type="submit" disabled={saving || mixedCurrency || !method || (method === "mobile_money" && !phone.trim())} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-brand-primary px-5 py-3 font-bold text-brand-on-primary hover:bg-brand-hover disabled:opacity-60"><ShieldCheck size={20}/>{saving ? "Opening Flutterwave…" : "Continue to payment"}</button>
+            <button type="submit" disabled={saving || checking || mixedCurrency || (discount?.totalAmount!==0 && (!method || (method === "mobile_money" && !phone.trim())))} className="flex min-h-12 items-center justify-center gap-2 rounded-xl bg-brand-primary px-5 py-3 font-bold text-brand-on-primary hover:bg-brand-hover disabled:opacity-60"><ShieldCheck size={20}/>{saving ? "Opening Flutterwave…" : discount?.totalAmount===0 ? "Claim free access" : "Continue to payment"}</button>
           </fieldset>
           <p className="mt-4 text-sm leading-6 text-slate-600">Payment is completed on Flutterwave. The server confirms the final amount and purchase before granting access.</p>
         </form>
-        <aside className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6"><h2 className="text-xl font-bold text-brand-navy">Order summary</h2>{cart.items.map(item => <div key={item.productId} className="mt-4 flex justify-between gap-3 border-b border-slate-100 pb-4"><p className="min-w-0 text-sm font-semibold text-slate-800">{item.title}{item.quantity > 1 && <span className="block font-normal text-slate-500">Quantity: {item.quantity}</span>}</p><p className="shrink-0 text-sm font-semibold text-brand-navy">{money(item.price.amount * item.quantity, item.price.currency)}</p></div>)}<div className="mt-5 flex justify-between gap-3 font-bold text-brand-navy"><span>Estimated total</span><span>{currency && !mixedCurrency ? money(total, currency) : "—"}</span></div></aside>
+        <aside className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-6"><h2 className="text-xl font-bold text-brand-navy">Order summary</h2>{cart.items.map(item => <div key={item.productId} className="mt-4 flex justify-between gap-3 border-b border-slate-100 pb-4"><p className="min-w-0 text-sm font-semibold text-slate-800">{item.title}{item.quantity > 1 && <span className="block font-normal text-slate-500">Quantity: {item.quantity}</span>}</p><p className="shrink-0 text-sm font-semibold text-brand-navy">{money(item.price.amount * item.quantity, item.price.currency)}</p></div>)}<div className="mt-5 flex justify-between gap-3 font-bold text-brand-navy"><span>Estimated total</span><span>{currency && !mixedCurrency ? money(discount?.totalAmount??total, currency) : "—"}</span></div></aside>
       </div>}
     </main>
   </div>;

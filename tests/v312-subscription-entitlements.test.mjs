@@ -17,7 +17,7 @@ test("new public tutor registration bootstraps a free workspace and does not req
 test("tutor free plan is a first-class default entitlement snapshot", async () => {
   const defaults = await fs.readFile(defaultsPath, "utf8");
 
-  assert.match(defaults, /Free Tutor/);
+  assert.match(defaults, /TUTOR_FREE_PLAN=TUTOR_PLANS\[0\]/);
   assert.match(defaults, /tutor_free/);
   assert.match(defaults, /TUTOR_FREE_PLAN/);
 });
@@ -50,6 +50,6 @@ test("tutor subscription centre is protected and optional upgrade is exposed", a
   const page = await fs.readFile(subscriptionPagePath, "utf8");
 
   assert.match(page, /refreshTutorSubscriptionLifecycle/);
-  assert.match(page, /Upgrade options/);
+  assert.match(page, /Tutor plans/);
   assert.match(page, /TUTOR_FREE_PLAN/);
 });

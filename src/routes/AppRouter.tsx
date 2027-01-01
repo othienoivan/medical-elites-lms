@@ -110,6 +110,7 @@ const ClinicalReviewPage = lazy(() => import("../pages/ClinicalReviewPage"));
 const FinanceManagerPage = lazy(() => import("../pages/FinanceManagerPage"));
 const TutorWalletPage = lazy(() => import("../pages/TutorWalletPage"));
 const TutorSubscriptionPage = lazy(() => import("../pages/TutorSubscriptionPage"));
+const ClaimPurchasePage = lazy(() => import("../pages/marketplace/ClaimPurchasePage"));
 const StudentFinancePage = lazy(() => import("../pages/StudentFinancePage"));
 const AiAssistantPage = lazy(() => import("../pages/AiAssistantPage"));
 const AboutPage = lazy(() => import("../pages/AboutPage"));
@@ -254,6 +255,7 @@ export default function AppRouter() {
         {/* RC5 Marketplace Foundation */}
         <Route path="/search" element={<ProtectedRoute><GlobalSearchPage /></ProtectedRoute>} />
         <Route path="/marketplace" element={<PublicPageShell><MarketplaceHomePage /></PublicPageShell>} />
+        <Route path="/marketplace/claim" element={<ClaimPurchasePage />} />
         <Route path="/marketplace/products/:productId" element={<PublicPageShell><MarketplaceProductPage /></PublicPageShell>} />
         <Route path="/marketplace/sellers/:sellerId" element={<PublicPageShell><MarketplaceSellerPage /></PublicPageShell>} />
         <Route path="/store/:sellerId" element={<PublicPageShell><MarketplaceSellerPage /></PublicPageShell>} />

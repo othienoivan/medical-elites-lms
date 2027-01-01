@@ -114,10 +114,10 @@ export default function RegisterPage() {
         } catch (workspaceError) {
           console.warn("Tutor workspace bootstrap will retry after login.", workspaceError);
         }
-        alert("Tutor account created successfully. Your Free Tutor plan is ready and you can upgrade whenever you need more capacity or advanced tools.");
+        alert("Tutor account created successfully. Your Go plan is ready and you can upgrade whenever you need more capacity or advanced tools.");
         navigate("/tutor?welcome=1", { replace: true });
       } else if (returnPath && createdRole === "student") {
-        alert("Registration successful. You can now join the seminar.");
+        alert("Registration successful. Continue to your requested page.");
         sessionStorage.removeItem("redirectAfterLogin");
         navigate(returnPath, { replace: true });
       } else if (registrationStatus === "approved") {

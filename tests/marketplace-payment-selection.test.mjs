@@ -41,7 +41,7 @@ test("choosing mobile money checks the mobile radio and requires the phone numbe
   assert.ok(phone?.includes('required=""'));
   assert.ok(phone?.includes('value="256700000001"'));
 });
-test("product and cart never submit without selection, forward method and only forward mobile phone for mobile money", () => {
+test("paid product and cart never submit without selection, forward method and only forward mobile phone for mobile money", () => {
   const product = read("src/pages/marketplace/MarketplaceProductPage.tsx");
   const cart = read("src/pages/marketplace/MarketplaceCheckoutPage.tsx");
   for (const source of [product, cart]) {
@@ -51,11 +51,12 @@ test("product and cart never submit without selection, forward method and only f
     assert.doesNotMatch(source, /paymentMethod: "card"/);
     assert.match(source, /window\.location\.assign\(result\.checkoutUrl\)/);
   }
-  assert.match(product, /if \(!paymentMethod\)/);
-  assert.match(product, /paymentMethod,\s*phoneNumber: paymentMethod === "mobile_money" \? phone\.trim\(\) : undefined/);
+  assert.match(product, /if \(!paymentMethod && couponSummary\?\.totalAmount!==0\)/);
+  assert.match(product, /paymentMethod: couponSummary\?\.totalAmount===0\?"card":paymentMethod\?\?"card"/);
+  assert.match(product, /phoneNumber: paymentMethod === "mobile_money" \? phone\.trim\(\) : undefined/);
   assert.match(product, /couponCode: couponCode\.trim\(\)\.toUpperCase\(\) \|\| undefined/);
-  assert.match(cart, /if \(!method\)/);
-  assert.match(cart, /phoneNumber: method === "mobile_money" \? phone\.trim\(\) : undefined, paymentMethod: method/);
+  assert.match(cart, /if \(!method && discount\?\.totalAmount!==0\)/);
+  assert.match(cart, /phoneNumber: method === "mobile_money" \? phone\.trim\(\) : undefined, paymentMethod: discount\?\.totalAmount===0\?"card":method\?\?"card"/);
 });
 test("both existing server callables map explicit mobile money to Flutterwave mobilemoneyuganda and card to card", () => {
   const source = read("functions/src/index.ts");

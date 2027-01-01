@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 
 test("paid tutor checkout resolves canonical plans and tutor workspace ownership", async () => {
   const source = await readFile("functions/src/index.ts", "utf8");
-  assert.match(source, /db\.collection\("plans"\)\.doc\(id\)/);
+  assert.match(source, /const selected=tier\(id\)/);
   assert.match(source, /resolveTutorSubscriptionTenant/);
   assert.match(source, /assertTutorPlanCanBePurchased/);
   assert.match(source, /customerTenantId/);

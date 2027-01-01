@@ -11,16 +11,19 @@ export type MarketplaceCheckoutInput = {
   returnUrl: string;
   idempotencyKey: string;
   couponCode?: string;
+  expectedTotal?: number;
 };
 
 
 export type TutorProductCheckoutInput = {
+  email?: string; fullName?: string;
   productId: string;
   paymentMethod: "card" | "mobile_money";
   phoneNumber?: string;
   returnUrl: string;
   idempotencyKey: string;
   couponCode?: string;
+  expectedTotal?: number;
 };
 export const MarketplaceCommerceService = {
   ...MarketplaceCommerceRepository,
@@ -54,7 +57,7 @@ export const MarketplaceCommerceService = {
     return response.data;
   },
 
-  async validateCoupon(input: { code: string; productId: string }): Promise<{ code: string; discountAmount: number; totalAmount: number; currency: string }> {
+  async validateCoupon(input: { code: string; productId?: string; cart?: boolean }): Promise<{ code: string; discountAmount: number; totalAmount: number; currency: string }> {
     const callable = httpsCallable<typeof input, { code: string; discountAmount: number; totalAmount: number; currency: string }>(functions, "validateMarketplaceCoupon");
     const response = await callable(input);
     return response.data;

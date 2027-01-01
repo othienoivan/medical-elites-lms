@@ -583,11 +583,18 @@ service cloud.firestore {
       allow update, delete: if isAdmin() || (hasRole('tutor') && resource.data.createdByUid == request.auth.uid);
     }
 
+    function eligibleStudentFinance(data) {
+      let student = get(/databases/$(database)/documents/students/$(data.studentId)).data;
+      let profile = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return profile.role == 'student' && profile.get('isActive', true) == true
+        && student.authUid == request.auth.uid && student.status == 'active'
+        && student.institutionId is string && student.institutionId.size() > 0
+        && student.institutionId == profile.institutionId;
+    }
+
     match /studentInvoices/{invoiceId} {
       allow read: if signedIn() && (
-        ownsByUid(resource.data)
-        || ownsByEmail(resource.data)
-        || ownsLinkedStudent(resource.data)
+        eligibleStudentFinance(resource.data)
         || isAdmin()
         || (hasRole('tutor') && resource.data.issuedByUid == request.auth.uid)
       );
@@ -597,9 +604,7 @@ service cloud.firestore {
 
     match /financePayments/{paymentId} {
       allow read: if signedIn() && (
-        ownsByUid(resource.data)
-        || ownsByEmail(resource.data)
-        || ownsLinkedStudent(resource.data)
+        eligibleStudentFinance(resource.data)
         || isAdmin()
         || (hasRole('tutor') && resource.data.receivedByUid == request.auth.uid)
       );

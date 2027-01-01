@@ -1,4 +1,4 @@
-﻿import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useState } from "react";
 import {
   BookOpen,
   CalendarClock,
@@ -13,15 +13,16 @@ import {
   Users,
 } from "lucide-react";
 import { Link } from "react-router-dom";
-import { collection, getDocs, query, where } from "firebase/firestore";
+
 
 import TutorLayout from "../components/layout/TutorLayout";
 import useAuth from "../hooks/useAuth";
 import useTenant from "../hooks/useTenant";
 import useTutorPlanUsage from "../hooks/useTutorPlanUsage";
-import { db } from "../config/firebase";
+import PaymentMethodSelector, {type MarketplacePaymentMethod} from "../components/marketplace/PaymentMethodSelector";
+import { tier } from "../../functions/src/tiers";
 import type { Plan } from "../models/Plan";
-import { TUTOR_FREE_PLAN } from "../models/defaultPlans";
+import { TUTOR_FREE_PLAN, TUTOR_PLANS } from "../models/defaultPlans";
 import {
   cancelTutorSubscriptionAtPeriodEnd,
   createCommerceCheckout,
@@ -36,7 +37,7 @@ function formatBytes(value: number): string {
 }
 
 function formatMoney(amount: number, currency: string): string {
-  if (amount <= 0) return "Free";
+  if (amount <= 0) return "UGX 0";
   return `${currency} ${amount.toLocaleString()}`;
 }
 
@@ -63,14 +64,14 @@ export default function TutorSubscriptionPage() {
   const { currentUser, userProfile } = useAuth();
   const { activePlan, activeSubscription, activeTenant, loading, refreshTenant } = useTenant();
   const { usage, loading: usageLoading } = useTutorPlanUsage();
-  const [plans, setPlans] = useState<Plan[]>([]);
-  const [plansLoading, setPlansLoading] = useState(true);
+  const [method,setMethod]=useState<MarketplacePaymentMethod|null>(null);
+  const [phone,setPhone]=useState("");
   const [checkoutPlanId, setCheckoutPlanId] = useState<string | null>(null);
   const [reconciling, setReconciling] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [message, setMessage] = useState("");
 
-  const plan = activePlan ?? TUTOR_FREE_PLAN;
+  const plan = TUTOR_PLANS.find(p=>p.id===activePlan?.id) ?? activePlan ?? TUTOR_FREE_PLAN;
   const isFree = plan.id === TUTOR_FREE_PLAN.id || plan.priceMinor === 0;
   const periodEnd = toDate(activeSubscription?.currentPeriodEnd);
   const renewWindowOpen = !isFree && periodEnd !== null && periodEnd.getTime() <= Date.now() + 7 * 24 * 60 * 60 * 1000;
@@ -80,7 +81,7 @@ export default function TutorSubscriptionPage() {
     void refreshTutorSubscriptionLifecycle()
       .then((result) => {
         if (result.status === "expired") {
-  setMessage("Your previous paid subscription ended. Free Tutor access is now active and your account remains available.");
+  setMessage("Your previous paid subscription ended. Go access is now active and your account remains available.");
 } else if (result.status === "active" && result.planId !== "tutor_free") {
   setMessage("Your paid subscription is active.");
 }
@@ -92,16 +93,6 @@ export default function TutorSubscriptionPage() {
   }, [currentUser?.uid]);
 
   useEffect(() => {
-    void getDocs(query(collection(db, "plans"), where("audience", "==", "tutor"), where("isActive", "==", true)))
-      .then((snap) => setPlans(snap.docs.map((item) => ({ id: item.id, ...(item.data() as Omit<Plan, "id">) }))))
-      .catch((error) => {
-        console.error("Failed to load tutor plans:", error);
-        setMessage("Upgrade plans could not be loaded right now. Your current plan remains active.");
-      })
-      .finally(() => setPlansLoading(false));
-  }, []);
-
-  useEffect(() => {
     if (!currentUser) return;
     const params = new URLSearchParams(window.location.search);
     const status = (params.get("status") || "").toLowerCase();
@@ -110,7 +101,7 @@ export default function TutorSubscriptionPage() {
     if (!transactionReference || !transactionId || !["successful", "success", "completed"].includes(status)) return;
 
     setReconciling(true);
-    setMessage("Verifying your subscription paymentâ€¦");
+    setMessage("Verifying your subscription payment…");
     void reconcileCommercePayment({ transactionReference, transactionId })
       .then(async () => {
         await refreshTutorSubscriptionLifecycle();
@@ -124,11 +115,6 @@ export default function TutorSubscriptionPage() {
       })
       .finally(() => setReconciling(false));
   }, [currentUser, refreshTenant]);
-
-  const upgradePlans = useMemo(
-    () => plans.filter((item) => item.id !== plan.id && item.priceMinor > 0).sort((a, b) => a.priceMinor - b.priceMinor),
-    [plan.id, plans],
-  );
 
   const storageLimit = plan.limits.storageBytes;
   const storageUsed = usage.storageBytes;
@@ -148,11 +134,12 @@ export default function TutorSubscriptionPage() {
     { label: "Students", used: usage.students, value: plan.limits.maxStudents < 0 ? "Unlimited" : plan.limits.maxStudents.toLocaleString(), icon: Users },
     { label: "Course units", used: usage.courseUnits, value: plan.limits.maxCourseUnits < 0 ? "Unlimited" : plan.limits.maxCourseUnits.toLocaleString(), icon: BookOpen },
     { label: "Storage", used: usage.storageBytes, value: formatBytes(plan.limits.storageBytes), icon: HardDrive },
-    { label: "Monthly AI credits", value: plan.limits.monthlyAiCredits < 0 ? "Unlimited" : plan.limits.monthlyAiCredits.toLocaleString(), icon: Sparkles },
+    {label:"AI requests per day",value: (tier(plan.id)?.ai??0)<0?"Unlimited":String(tier(plan.id)?.ai??"See plan"),icon:Sparkles},
   ];
 
   async function startPlanCheckout(target: Plan) {
     if (!currentUser) return;
+    if(!method || (method==="mobile_money"&&!phone.trim())){setMessage("Choose a payment method and enter your Mobile Money number if needed.");return;}
     try {
       setCheckoutPlanId(target.id);
       setMessage("");
@@ -162,7 +149,7 @@ export default function TutorSubscriptionPage() {
         billingCycle: target.billingInterval,
         fullName: userProfile?.fullName || currentUser.displayName || "Medical Elites Tutor",
         email: userProfile?.email || currentUser.email || "",
-        paymentMethod: "card",
+        paymentMethod: method??"card", phoneNumber:method==="mobile_money"?phone:undefined,
         returnUrl: `${window.location.origin}/tutor/subscription`,
         idempotencyKey: `sub-${currentUser.uid}-${target.id}-${Date.now()}`,
       });
@@ -177,7 +164,7 @@ export default function TutorSubscriptionPage() {
 
   async function refreshSubscription() {
     try {
-      setMessage("Refreshing subscription statusâ€¦");
+      setMessage("Refreshing subscription status…");
       const result = await refreshTutorSubscriptionLifecycle();
       await refreshTenant();
       setMessage(result.changed ? "Subscription lifecycle updated successfully." : "Subscription status is up to date.");
@@ -187,7 +174,7 @@ export default function TutorSubscriptionPage() {
   }
 
   async function cancelAtPeriodEnd() {
-    if (!window.confirm("Keep the paid plan until the end of the current billing period, then return to Free Tutor?")) return;
+    if (!window.confirm("Keep the paid plan until the end of the current billing period, then return to Go?")) return;
     try {
       setCancelling(true);
       await cancelTutorSubscriptionAtPeriodEnd();
@@ -209,7 +196,7 @@ export default function TutorSubscriptionPage() {
           <div className="flex flex-wrap items-start justify-between gap-4">
             <div>
               <p className="text-sm font-bold uppercase tracking-wide text-cyan-700">Current plan</p>
-              <h2 className="mt-2 text-3xl font-black text-slate-950">{loading ? "Loadingâ€¦" : plan.name}</h2>
+              <h2 className="mt-2 text-3xl font-black text-slate-950">{loading ? "Loading…" : plan.name}</h2>
               <p className="mt-2 max-w-2xl text-slate-600">{plan.description ?? "Your Medical Elites tutor subscription."}</p>
               {activeTenant && <p className="mt-3 text-sm text-slate-500">Workspace: {activeTenant.name}</p>}
             </div>
@@ -327,29 +314,39 @@ export default function TutorSubscriptionPage() {
           <div className="rounded-3xl border border-cyan-200 bg-cyan-50 p-6">
             <div className="flex items-center gap-3"><Crown className="text-cyan-700"/><h3 className="text-xl font-black text-slate-950">{isFree ? "Need more capacity?" : "Manage your subscription"}</h3></div>
             <p className="mt-3 text-slate-700">{isFree
-              ? "Keep using Free Tutor for as long as it meets your needs. When you reach a limit, your existing work remains accessible and the LMS will offer an upgrade instead of showing a permission error."
-              : "Your paid plan controls feature access and usage limits, while your tutor account remains a separate active identity. Expiry returns the workspace to Free Tutor without deleting your work."}</p>
+              ? "Keep using Go for as long as it meets your needs. When you reach a limit, your existing work remains accessible and the LMS will offer an upgrade instead of showing a permission error."
+              : "Your paid plan controls feature access and usage limits, while your tutor account remains a separate active identity. Expiry returns the workspace to Go without deleting your work."}</p>
             <div className="mt-5 flex flex-wrap gap-3">
-              <button onClick={() => void refreshSubscription()} disabled={reconciling} className="inline-flex items-center gap-2 rounded-xl border border-cyan-300 bg-white px-4 py-3 font-bold text-cyan-800 disabled:opacity-60"><RefreshCw size={17}/>{reconciling ? "Verifyingâ€¦" : "Refresh subscription"}</button>
+              <button onClick={() => void refreshSubscription()} disabled={reconciling} className="inline-flex items-center gap-2 rounded-xl border border-cyan-300 bg-white px-4 py-3 font-bold text-cyan-800 disabled:opacity-60"><RefreshCw size={17}/>{reconciling ? "Verifying…" : "Refresh subscription"}</button>
               <Link to="/tutor/commerce" className="inline-flex items-center gap-2 rounded-xl border border-cyan-300 bg-white px-4 py-3 font-bold text-cyan-800"><Store size={18}/>Commerce Centre</Link>
-              {!isFree && !activeSubscription?.cancelAtPeriodEnd && <button onClick={() => void cancelAtPeriodEnd()} disabled={cancelling} className="rounded-xl border border-rose-200 bg-white px-4 py-3 font-bold text-rose-700 disabled:opacity-60">{cancelling ? "Schedulingâ€¦" : "Cancel at period end"}</button>}
+              {!isFree && !activeSubscription?.cancelAtPeriodEnd && <button onClick={() => void cancelAtPeriodEnd()} disabled={cancelling} className="rounded-xl border border-rose-200 bg-white px-4 py-3 font-bold text-rose-700 disabled:opacity-60">{cancelling ? "Scheduling…" : "Cancel at period end"}</button>}
             </div>
           </div>
         </section>
 
         {!isFree && renewWindowOpen && (
           <section className="rounded-3xl border border-amber-200 bg-amber-50 p-6">
-            <div className="flex items-start gap-3"><CalendarClock className="mt-1 text-amber-700"/><div><h3 className="text-lg font-black text-slate-950">Renewal window is open</h3><p className="mt-1 text-sm text-slate-700">Your current period ends on {formatDate(activeSubscription?.currentPeriodEnd)}. Renewing now extends the same plan from the current period end.</p><button onClick={() => void startPlanCheckout(plan)} disabled={checkoutPlanId !== null} className="mt-4 rounded-xl bg-amber-700 px-4 py-3 font-bold text-white disabled:opacity-60">{checkoutPlanId === plan.id ? "Opening checkoutâ€¦" : `Renew ${plan.name}`}</button></div></div>
+            <div className="flex items-start gap-3"><CalendarClock className="mt-1 text-amber-700"/><div><h3 className="text-lg font-black text-slate-950">Renewal window is open</h3><p className="mt-1 text-sm text-slate-700">Your current period ends on {formatDate(activeSubscription?.currentPeriodEnd)}. Renewing now extends the same plan from the current period end.</p><button onClick={() => void startPlanCheckout(plan)} disabled={checkoutPlanId !== null} className="mt-4 rounded-xl bg-amber-700 px-4 py-3 font-bold text-white disabled:opacity-60">{checkoutPlanId === plan.id ? "Opening checkout…" : `Renew ${plan.name}`}</button></div></div>
           </section>
         )}
 
         <section className="rounded-3xl border bg-white p-6 shadow-sm">
-          <div className="flex items-center gap-3"><ShoppingCart className="text-cyan-700"/><div><h3 className="text-xl font-black">Upgrade options</h3><p className="text-sm text-slate-600">Paid tutor plans configured by the platform appear here automatically.</p></div></div>
-          {plansLoading
-            ? <p className="mt-5 text-slate-500">Loading upgrade plansâ€¦</p>
-            : upgradePlans.length === 0
-              ? <p className="mt-5 rounded-2xl bg-slate-50 p-4 text-slate-600">No paid tutor upgrade plan is currently published. Free Tutor remains available.</p>
-              : <div className="mt-5 grid gap-4 lg:grid-cols-3">{upgradePlans.map((item) => <div key={item.id} className="rounded-2xl border p-5"><p className="text-sm font-bold uppercase tracking-wide text-cyan-700">{item.billingInterval}</p><h4 className="mt-2 text-xl font-black">{item.name}</h4><p className="mt-2 text-2xl font-black">{formatMoney(item.priceMinor, item.currency)}</p><p className="mt-2 text-sm text-slate-600">{item.description}</p><button disabled={checkoutPlanId !== null} onClick={() => void startPlanCheckout(item)} className="mt-5 w-full rounded-xl bg-cyan-700 px-4 py-3 font-bold text-white disabled:opacity-60">{checkoutPlanId === item.id ? "Opening checkoutâ€¦" : `Upgrade to ${item.name}`}</button></div>)}</div>}
+          <h3 className="flex items-center gap-3 text-2xl font-black"><ShoppingCart/>Tutor plans</h3>
+          <p className="my-3 text-sm text-slate-600">Prices are in UGX. Marketplace commission applies to the discounted sale amount. Flutterwave fees are separate.</p>
+          <PaymentMethodSelector method={method} onMethodChange={setMethod} phone={phone} onPhoneChange={setPhone} disabled={!!checkoutPlanId}/>
+          <div className="mt-5 grid gap-4 lg:grid-cols-3">{TUTOR_PLANS.map(item=>{
+            const config=tier(item.id)!;
+            return <article key={item.id} className={"flex flex-col gap-4 rounded-2xl border p-5 "+(item.id===plan.id?"border-teal-600 bg-teal-50":"bg-white")}>
+              <h4 className="text-xl font-bold">{item.name}</h4>
+              <p className="text-2xl font-black">{formatMoney(item.priceMinor,item.currency)} <span className="text-sm font-normal">/ month</span></p>
+              <p className="text-sm">{item.description}</p>
+              <ul className="space-y-2 text-sm"><li>{config.commission}% commission per transaction</li>
+                <li>{formatBytes(config.storage)} storage</li><li>{config.ai<0?"Unlimited AI requests":config.ai+" AI requests per day"}</li></ul>
+              {item.id===plan.id?<p className="mt-auto font-bold text-teal-800">Current plan</p>:
+                item.priceMinor>plan.priceMinor?<button className="mt-auto rounded-xl bg-brand-primary p-3 text-white" disabled={!!checkoutPlanId} onClick={()=>void startPlanCheckout(item)}>
+                  {checkoutPlanId===item.id?"Opening checkout…":"Upgrade to "+item.name}</button>:<p className="mt-auto text-sm">Available after your current term</p>}
+            </article>
+          })}</div>
         </section>
       </div>
     </TutorLayout>

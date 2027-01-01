@@ -1,3 +1,5 @@
+import { Navigate } from "react-router-dom";
+import useInstitutionFinance from "../hooks/useInstitutionFinance";
 import { CheckCircle2, FileText, Printer, ReceiptText, WalletCards } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
@@ -5,7 +7,8 @@ import Button from "../components/ui/Button";
 import Card from "../components/ui/Card";
 import Container from "../components/ui/Container";
 import { getInvoicesForStudent, getPaymentsForStudent } from "../firebase/finance";
-import { getStudentByAuthIdentity } from "../firebase/students";
+import { doc, getDoc } from "firebase/firestore";
+import { db } from "../config/firebase";
 import useAuth from "../hooks/useAuth";
 import type { FinancePayment, StudentInvoice } from "../models/Finance";
 import type { Student } from "../models/Student";
@@ -15,6 +18,13 @@ function money(value: number) {
 }
 
 export default function StudentFinancePage() {
+  const studentId=useInstitutionFinance();
+  if(studentId===null) return <p role="status">Checking institution enrollment…</p>;
+  if(!studentId) return <Navigate to="/dashboard" replace/>;
+  return <InstitutionFinance key={studentId} studentId={studentId}/>;
+}
+
+function InstitutionFinance({studentId}:{studentId:string}){
   const { currentUser } = useAuth();
   const [student, setStudent] = useState<Student | null>(null);
   const [invoices, setInvoices] = useState<StudentInvoice[]>([]);
@@ -31,7 +41,8 @@ export default function StudentFinancePage() {
       try {
         setLoading(true);
         setError(null);
-        const linkedStudent = await getStudentByAuthIdentity(currentUser.uid, currentUser.email);
+        const snapshot=await getDoc(doc(db,"students",studentId));
+        const linkedStudent=snapshot.exists()?{...snapshot.data(),id:studentId} as Student:null;
         setStudent(linkedStudent);
         if (!linkedStudent) {
           setInvoices([]);
@@ -39,8 +50,8 @@ export default function StudentFinancePage() {
           return;
         }
         const [bills, receipts] = await Promise.all([
-          getInvoicesForStudent(linkedStudent.id, currentUser.uid, currentUser.email),
-          getPaymentsForStudent(linkedStudent.id, currentUser.uid, currentUser.email),
+          getInvoicesForStudent(linkedStudent.id),
+          getPaymentsForStudent(linkedStudent.id),
         ]);
         setInvoices(bills);
         setPayments(receipts);
@@ -52,7 +63,7 @@ export default function StudentFinancePage() {
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [currentUser]);
+  }, [currentUser,studentId]);
 
   const totals = useMemo(() => ({
     billed: invoices.reduce((sum, item) => sum + item.amountDue, 0),
