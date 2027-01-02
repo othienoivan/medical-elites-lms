@@ -39,10 +39,10 @@ test('guest identity requires the verified billing address',()=>{
   assert.equal(policy.validClaim('buyer@example.com','other@example.com',true),false);
   assert.equal(policy.validClaim('buyer@example.com','buyer@example.com',false),false);
 });
-const names=['airtelDestination','completeFinanceWithdrawal','automaticallyDistributeMarketplaceRevenue','financePeriod','sellerSettlementStatus','checkoutCartIds','createMarketplaceCartCheckout','financeText','safeFinanceId','resolveMarketplaceCoupon','reserveDiscount','cartCoupon','settlement','guestKey','releaseDiscount','fulfilCommerceOrder','validateMarketplaceCoupon','createCommerceCheckout','reconcileCommercePayment'];
+const names=['mobileWithdrawalQuote','quoteTutorWithdrawal','requestFinanceWithdrawal','reviewFinanceWithdrawal','airtelDestination','completeFinanceWithdrawal','automaticallyDistributeMarketplaceRevenue','financePeriod','sellerSettlementStatus','checkoutCartIds','createMarketplaceCartCheckout','financeText','safeFinanceId','resolveMarketplaceCoupon','reserveDiscount','cartCoupon','settlement','guestKey','releaseDiscount','fulfilCommerceOrder','validateMarketplaceCoupon','createCommerceCheckout','reconcileCommercePayment'];
 const file=ts.createSourceFile('index.ts',source,ts.ScriptTarget.Latest,true);
 const slice=file.statements.filter(n=>names.includes(n.name?.text??n.declarationList?.declarations[0]?.name?.text)).map(n=>n.getText()).join('\n');
-function fixture(){
+function fixture(quote){
   const docs=new Map(),payments=[];
   function doc(path){
     const value=docs.get(path);
@@ -68,7 +68,7 @@ function fixture(){
     getAuth:()=>({getUserByEmail:async()=>null}),claimFinanceCommand:async()=>doc('commands/'+randomUUID()),
     safeCommerceReturnUrl:()=> 'https://example.test/student/purchases',
     FieldValue:{serverTimestamp:()=>123,increment:inc=>({inc}),delete:()=>null},FLUTTERWAVE_SECRET_KEY:{value:()=>'fake'},
-    fetch:async(_,options)=>{payments.push(JSON.parse(options.body));return{ok:true,json:async()=>({status:'success',data:{link:'https://checkout.flutterwave.com/fake'}})}},
+    fetch:async(_,options)=>{if(quote)return {ok:true,json:async()=>({status:'success',data:quote(Number(new URL(_).searchParams.get('amount')))})};payments.push(JSON.parse(options.body));return{ok:true,json:async()=>({status:'success',data:{link:'https://checkout.flutterwave.com/fake'}})}},
     verifyFlutterwaveTransaction:async()=>({status:'successful',tx_ref:payments[0].tx_ref,currency:'UGX',amount:8000}),
     };
   const api={};
@@ -290,4 +290,57 @@ test('one payment reference cannot settle two approved withdrawals',async()=>{
   await assert.rejects(pay('two',' abc-100 '),{code:'already-exists'});
   assert.equal(docs.get('wallets/w').frozenBalance,10000);
   assert.equal(docs.get('withdrawals/two').status,'approved');
+});
+
+function withdrawalFixture(){
+  let fee=1000;
+  const {api,docs}=fixture(()=>[{currency:'UGX',fee_type:'value',fee},{currency:'UGX',fee_type:'percentage',fee:0}]);
+  const wallet={ownerId:'tutor',ownerType:'tutor',status:'active',currency:'UGX',availableBalance:60000,frozenBalance:0};
+  docs.set('wallets/w',wallet);
+  docs.set('airtelDestinations/tutor',{status:'verified',phone:'256700000000'});
+  const request=(terms)=>api.requestFinanceWithdrawal({auth:{uid:'tutor'},data:{
+    amount:50000,walletId:'w',currency:'UGX',payoutMethod:'airtel',payoutDestination:'0700000000',...terms}});
+  const preview=amount=>api.quoteTutorWithdrawal({auth:{uid:'tutor'},data:{amount}});
+  const review=(withdrawalId,decision)=>api.reviewFinanceWithdrawal({auth:{uid:'finance'},data:{withdrawalId,decision}});
+  return {api,docs,wallet,request,preview,review,changeFee:v=>{fee=v}};
+}
+test('tutor fee preview reserves nothing and paid ledger balances gross, net and fee',async()=>{
+  const {api,docs,wallet,request,preview,review}=withdrawalFixture();
+  const terms=await preview(50000);
+  assert.deepEqual(terms,{transferFee:1000,netPayout:49000});
+  assert.equal(wallet.frozenBalance,0);
+  const {withdrawalId}=await request(terms);
+  assert.equal(wallet.frozenBalance,50000);
+  assert.equal(docs.get('withdrawals/'+withdrawalId).feePayer,'tutor');
+  await review(withdrawalId,'approve');
+  await api.completeFinanceWithdrawal({auth:{uid:'finance'},data:{withdrawalId,externalReference:'M1'}});
+  assert.equal(wallet.lifetimeDebits,50000);
+  assert.equal(wallet.availableBalance,10000);
+  assert.equal(wallet.frozenBalance,0);
+  const journal=[...docs].find(([key])=>key.startsWith('journals/'))[1];
+  assert.deepEqual(journal.lines.map(l=>l.amount),[50000,49000,1000]);
+});
+test('rejection releases the entire gross amount including the fee',async()=>{
+  const {wallet,request,preview,review}=withdrawalFixture();
+  await review((await request(await preview(50000))).withdrawalId,'reject');
+  assert.equal(wallet.availableBalance,60000);
+  assert.equal(wallet.frozenBalance,0);
+});
+test('small, stale, forged and unverified payout requests cannot freeze funds',async()=>{
+  const {wallet,request,preview,changeFee}=withdrawalFixture();
+  for(const n of [700,1000]) await assert.rejects(preview(n),{code:'failed-precondition'});
+  const terms=await preview(50000);
+  for(const data of [{},{...terms,netPayout:50000},{...terms,payoutDestination:'0700000001'}])
+    await assert.rejects(request(data),{code:'failed-precondition'});
+  changeFee(1200);
+  await assert.rejects(request(terms),{code:'failed-precondition'});
+  assert.equal(wallet.frozenBalance,0);
+});
+test('unexpected provider responses fail closed and fee bands are checked against net',async()=>{
+  const preview=rows=>fixture(rows).api.quoteTutorWithdrawal({auth:{uid:'tutor'},data:{amount:150000}});
+  for(const data of [[],[{fee_type:'value',currency:'USD',fee:10}],[{fee_type:'unknown',currency:'UGX',fee:1}]])
+    await assert.rejects(preview(()=>data),{code:'unavailable'});
+  const result=await preview(()=>[{fee_type:'percentage',currency:'UGX',fee:1.2}]);
+  assert.equal(result.transferFee,Math.ceil(result.netPayout*0.012));
+  assert.equal(result.netPayout+result.transferFee,150000);
 });

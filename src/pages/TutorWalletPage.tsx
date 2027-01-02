@@ -1,3 +1,5 @@
+import { httpsCallable } from "firebase/functions";
+import { functions } from "../config/firebase";
 import { Banknote, LoaderCircle, RefreshCw, WalletCards } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
@@ -25,6 +27,8 @@ export default function TutorWalletPage() {
   const [payoutDestination, setPayoutDestination] = useState("");
 
   const wallet = wallets.find((item) => item.currency === "UGX") ?? wallets[0] ?? null;
+  const mobile = wallet?.currency==="UGX" && payoutMethod!=="bank_transfer";
+  const [quote,setQuote]=useState<{transferFee:number;netPayout:number}>();
   const availableBalance = wallet?.availableBalance ?? 0;
 
   const loadWallet = useCallback(async () => {
@@ -97,7 +101,13 @@ export default function TutorWalletPage() {
     try {
       setSaving(true);
       setError("");
+      if(mobile && !quote){
+        const preview=httpsCallable<{amount:number},{transferFee:number;netPayout:number}>(functions,"quoteTutorWithdrawal");
+        setQuote((await preview({amount})).data);
+        return;
+      }
       await FinanceService.requestWithdrawal({
+        ...(mobile?quote:{}),
         walletId: wallet.id,
         amount,
         currency: wallet.currency,
@@ -105,10 +115,12 @@ export default function TutorWalletPage() {
         payoutDestination: payoutDestination.trim(),
         idempotencyKey: FinanceService.makeIdempotencyKey("tutor-payout"),
       });
+      setQuote(undefined);
       setAmount(0);
       setPayoutDestination("");
       await loadWallet();
     } catch (caughtError) {
+      setQuote(undefined);
       setError(caughtError instanceof Error ? caughtError.message : "Unable to request the payout.");
     } finally {
       setSaving(false);
@@ -184,6 +196,7 @@ export default function TutorWalletPage() {
                   <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 p-4">
                     <div>
                       <p className="font-bold">{money(item.amount.amount, item.amount.currency)}</p>
+                      {item.netPayout!=null && <p>Fee {money(item.transferFee)} · Net {money(item.netPayout)}</p>}
                       <p className="text-sm text-slate-500">{item.payoutMethod} · {item.payoutDestinationMasked ?? "Destination protected"}</p>
                     </div>
                     <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-bold uppercase text-slate-700">{item.status}</span>
@@ -204,15 +217,16 @@ export default function TutorWalletPage() {
                 You already have a payout request with status <strong>{pendingPayout.status}</strong>. Complete or resolve it before creating another request.
               </div>
             ) : (
-              <div className="mt-5 grid gap-4">
+              <fieldset disabled={saving} className="mt-5 grid gap-4" onChange={()=>setQuote(undefined)}>
                 <label className="grid gap-2 text-sm font-semibold text-slate-700">
-                  Amount (UGX)
+                  Wallet debit ({wallet.currency})
                   <input className="input" type="number" min="1" max={availableBalance} value={amount || ""} onChange={(event) => setAmount(Number(event.target.value))} />
                 </label>
                 <label className="grid gap-2 text-sm font-semibold text-slate-700">
                   Payout method
                   <select className="input" value={payoutMethod} onChange={(event) => setPayoutMethod(event.target.value)}>
                     <option value="mobile_money">Mobile Money</option>
+                    {wallet.currency==="UGX" && <option value="airtel">Verified Airtel Money</option>}
                     <option value="bank_transfer">Bank transfer</option>
                   </select>
                 </label>
@@ -220,11 +234,18 @@ export default function TutorWalletPage() {
                   Mobile Money number or bank account
                   <input className="input" value={payoutDestination} onChange={(event) => setPayoutDestination(event.target.value)} placeholder="e.g. 2567XXXXXXXX" />
                 </label>
+                {mobile && <div aria-live="polite" className="rounded-xl bg-slate-50 p-4 text-sm">
+                  {quote ? <>
+                    <p>Wallet debit · {money(amount)}</p>
+                    <p>Transfer fee you pay · {money(quote.transferFee)}</p>
+                    <p className="font-bold">You receive · {money(quote.netPayout)}</p>
+                  </> : "The transfer fee comes out of your wallet debit. Review it before confirming."}
+                </div>}
                 <Button loading={saving} disabled={availableBalance <= 0} onClick={handleRequestPayout}>
-                  Request Payout
+                  {mobile ? quote ? "Confirm payout request" : "Review transfer fee" : "Request Payout"}
                 </Button>
                 {availableBalance <= 0 && <p className="text-sm text-slate-500">A payout can be requested after revenue has been credited to your wallet.</p>}
-              </div>
+              </fieldset>
             )}
           </Card>
         </div>

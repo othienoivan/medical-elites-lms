@@ -850,7 +850,43 @@ export const distributeFinanceRevenue = onCall({ region: "us-central1", timeoutS
   } catch (error) { await command.set({ status: "failed", updatedAt: FieldValue.serverTimestamp() }, { merge: true }); throw error; }
 });
 
-export const requestFinanceWithdrawal = onCall({ region: "us-central1", timeoutSeconds: 60 }, async (request) => {
+// The tutor chooses a gross debit. Flutterwave prices the amount sent to the recipient.
+async function mobileWithdrawalQuote(gross:number) {
+  const unavailable = () => new HttpsError("unavailable","Unable to confirm the transfer fee. Try again later.");
+  let net = gross;
+  for (let attempt=0; attempt<5; attempt++) {
+    const response = await fetch("https://api.flutterwave.com/v3/transfers/fee?currency=UGX&type=mobilemoney&amount="+net,{
+      headers:{Authorization:"Bearer "+FLUTTERWAVE_SECRET_KEY.value()},redirect:"error",signal:AbortSignal.timeout(6000)
+    }).catch(()=>{throw unavailable();});
+    if (!response.ok) throw unavailable();
+    const body=await response.json().catch(()=>null);
+    if (body?.status!=="success" || !Array.isArray(body.data) || !body.data.length) throw unavailable();
+    let fee=0;
+    const seen=new Set<string>();
+    for(const row of body.data){
+      if(row?.currency!=="UGX" || !["percentage","value"].includes(row.fee_type) ||
+         seen.has(row.fee_type) || !Number.isFinite(row.fee) || row.fee<0) throw unavailable();
+      seen.add(row.fee_type);
+      fee+=row.fee_type==="value"?row.fee:Math.ceil(net*row.fee/100);
+    }
+    if(!Number.isSafeInteger(fee)) throw unavailable();
+    if(fee>=gross) throw new HttpsError("failed-precondition","Your wallet debit must exceed the transfer fee of UGX "+fee.toLocaleString("en-US")+".");
+    if(gross-fee===net) return {transferFee:fee,netPayout:net};
+    net=gross-fee;
+  }
+  throw new HttpsError("failed-precondition","This amount crosses a fee band. Choose another amount.");
+}
+
+export const quoteTutorWithdrawal = onCall({region:"us-central1",secrets:[FLUTTERWAVE_SECRET_KEY]},async request=>{
+  if(!request.auth) throw new HttpsError("unauthenticated","Sign in first.");
+  const uid=request.auth.uid;
+  const profile=await financeProfile(uid);
+  if(profile.get("role")!=="tutor") throw new HttpsError("permission-denied","Tutor account required.");
+  await consumeRateLimit(uid,{scope:"withdrawal_fee",limit:30,windowSeconds:3600});
+  return mobileWithdrawalQuote(financeAmount(request.data?.amount));
+});
+
+export const requestFinanceWithdrawal = onCall({ secrets:[FLUTTERWAVE_SECRET_KEY], region: "us-central1", timeoutSeconds: 60 }, async (request) => {
   if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in.");
   const profile = await financeProfile(request.auth.uid);
   const data = (request.data ?? {}) as Record<string, unknown>; const walletId = financeText(data.walletId, 180); const amount = financeAmount(data.amount); const currency = financeCurrency(data.currency); const payoutMethod = financeText(data.payoutMethod, 40); const payoutDestination = financeText(data.payoutDestination, 120);
@@ -859,12 +895,35 @@ export const requestFinanceWithdrawal = onCall({ region: "us-central1", timeoutS
   const isPlatformFinance = profile.get("role") === "admin" && ["super_admin", "platform_finance"].includes(String(profile.get("platformRole") ?? ""));
   if (!wallet.exists || (!isPlatformFinance && wallet.get("ownerId") !== request.auth.uid)) throw new HttpsError("permission-denied", "You cannot withdraw from this wallet.");
   if (wallet.get("currency") !== currency || wallet.get("status") !== "active") throw new HttpsError("failed-precondition", "Wallet is unavailable for this withdrawal.");
+  const tutorWallet=wallet.get("ownerType")==="tutor";
+  if(tutorWallet && !["mobile_money","airtel","bank_transfer"].includes(payoutMethod))
+    throw new HttpsError("invalid-argument","Select a supported withdrawal method.");
+  const mobile=tutorWallet && currency==="UGX" && ["mobile_money","airtel"].includes(payoutMethod);
+  if(payoutMethod==="airtel" && !mobile) throw new HttpsError("failed-precondition","Airtel requires a UGX tutor wallet.");
+  let terms:{transferFee:number;netPayout:number}|undefined;
+  if(mobile){
+    if(wallet.get("ownerId")!==request.auth.uid || profile.get("role")!=="tutor")
+      throw new HttpsError("permission-denied","The tutor must confirm the transfer fee.");
+    await consumeRateLimit(request.auth.uid,{scope:"withdrawal_confirm",limit:30,windowSeconds:3600});
+    terms=await mobileWithdrawalQuote(amount);
+    if(data.transferFee!==terms.transferFee || data.netPayout!==terms.netPayout)
+      throw new HttpsError("failed-precondition","Review the current transfer fee and confirm again.");
+  }
   const command = await claimFinanceCommand(request.auth.uid, "request_withdrawal", data.idempotencyKey); const withdrawalRef = db.collection("withdrawals").doc();
   await db.runTransaction(async transaction => {
     const fresh = await transaction.get(walletRef); const available = Number(fresh.get("availableBalance") ?? 0); const frozen = Number(fresh.get("frozenBalance") ?? 0);
+    if(fresh.get("ownerId")!==wallet.get("ownerId") || fresh.get("ownerType")!==wallet.get("ownerType") ||
+       fresh.get("status")!=="active" || fresh.get("currency")!==currency)
+      throw new HttpsError("failed-precondition","The wallet changed. Refresh and try again.");
+    if(payoutMethod==="airtel"){
+      const destination=await transaction.get(db.collection("airtelDestinations").doc(request.auth!.uid));
+      const number=payoutDestination.replace(/[ -]/g,"").replace(/^0/,"256").replace(/^\+/,"");
+      if(destination.get("status")!=="verified" || destination.get("phone")!==number)
+        throw new HttpsError("failed-precondition","Use your verified Airtel Money number.");
+    }
     if (available < amount) throw new HttpsError("failed-precondition", "Insufficient available balance.");
     transaction.update(walletRef, { availableBalance: available - amount, frozenBalance: frozen + amount, updatedAt: FieldValue.serverTimestamp() });
-    transaction.create(withdrawalRef, { walletId, ownerId: String(fresh.get("ownerId")), amount: { amount, currency }, status: "requested", payoutMethod, payoutDestinationMasked: payoutDestination.length > 4 ? `***${payoutDestination.slice(-4)}` : "****", requestedBy: request.auth!.uid, requestedAt: FieldValue.serverTimestamp(), createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+    transaction.create(withdrawalRef, { ...(terms?{...terms,feePayer:"tutor"}:{}), walletId, ownerId: String(fresh.get("ownerId")), amount: { amount, currency }, status: "requested", payoutMethod, payoutDestinationMasked: payoutDestination.length > 4 ? `***${payoutDestination.slice(-4)}` : "****", requestedBy: request.auth!.uid, requestedAt: FieldValue.serverTimestamp(), createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
     transaction.update(command, { status: "completed", withdrawalId: withdrawalRef.id, completedAt: FieldValue.serverTimestamp() });
   });
   return { withdrawalId: withdrawalRef.id };
@@ -938,9 +997,14 @@ export const completeFinanceWithdrawal = onCall({ region: "us-central1", timeout
       const journalRef = db.collection("journals").doc();
       const period = financePeriod();
       const ownerId = String(withdrawal.get("ownerId") ?? wallet.get("ownerId") ?? "");
+      const fee=withdrawal.get("transferFee") ?? 0;
+      const net=withdrawal.get("netPayout") ?? amount;
+      if(!Number.isSafeInteger(fee) || fee<0 || !Number.isSafeInteger(net) || net<=0 || net+fee!==amount)
+        throw new HttpsError("failed-precondition","Withdrawal totals do not reconcile.");
       const lines = [
         { accountId: `wallet_liability_${walletRef.id}`, walletId: walletRef.id, ownerId, direction: "debit", amount, memo: `Payout ${externalReference}` },
-        { accountId: "platform_cash_clearing", direction: "credit", amount, memo: `Payout ${externalReference}` },
+        { accountId: "platform_cash_clearing", direction: "credit", amount:net, memo: `Payout ${externalReference}` },
+        ...(fee?[{accountId:"platform_cash_clearing",direction:"credit",amount:fee,memo:"Tutor-paid transfer fee"}]:[]),
       ];
 
       transaction.update(walletRef, {
