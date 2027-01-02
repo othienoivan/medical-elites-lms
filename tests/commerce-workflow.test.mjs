@@ -340,7 +340,9 @@ test('unexpected provider responses fail closed and fee bands are checked agains
   const preview=rows=>fixture(rows).api.quoteTutorWithdrawal({auth:{uid:'tutor'},data:{amount:150000}});
   for(const data of [[],[{fee_type:'value',currency:'USD',fee:10}],[{fee_type:'unknown',currency:'UGX',fee:1}]])
     await assert.rejects(preview(()=>data),{code:'unavailable'});
-  const result=await preview(()=>[{fee_type:'percentage',currency:'UGX',fee:1.2}]);
+  const result=await preview(()=>[{fee_type:'percentage',currency:'UGX',fee:0.012}]);
+  assert.deepEqual(result,{transferFee:1779,netPayout:148221});
+  await assert.rejects(preview(()=>[{fee_type:'percentage',currency:'UGX',fee:1.2}]),{code:'unavailable'});
   assert.equal(result.transferFee,Math.ceil(result.netPayout*0.012));
   assert.equal(result.netPayout+result.transferFee,150000);
 });

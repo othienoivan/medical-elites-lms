@@ -867,7 +867,13 @@ async function mobileWithdrawalQuote(gross:number) {
       if(row?.currency!=="UGX" || !["percentage","value"].includes(row.fee_type) ||
          seen.has(row.fee_type) || !Number.isFinite(row.fee) || row.fee<0) throw unavailable();
       seen.add(row.fee_type);
-      fee+=row.fee_type==="value"?row.fee:Math.ceil(net*row.fee/100);
+      // Flutterwave returns a fraction (0.012 means 1.2%). Round once in whole UGX.
+      if(row.fee_type==="percentage"){
+        const millionths=Math.round(row.fee*1_000_000);
+        if(row.fee>=1 || millionths/1_000_000!==row.fee || !Number.isSafeInteger(net*millionths))
+          throw unavailable();
+        fee+=Math.ceil(net*millionths/1_000_000);
+      } else fee+=row.fee;
     }
     if(!Number.isSafeInteger(fee)) throw unavailable();
     if(fee>=gross) throw new HttpsError("failed-precondition","Your wallet debit must exceed the transfer fee of UGX "+fee.toLocaleString("en-US")+".");
