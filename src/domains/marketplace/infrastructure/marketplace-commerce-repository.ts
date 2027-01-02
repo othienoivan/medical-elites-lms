@@ -6,10 +6,20 @@ function mapDoc<T>(snapshot: { id: string; data(): unknown }): T { return { id: 
 
 export const MarketplaceCommerceRepository = {
   async getCart(uid: string): Promise<MarketplaceCart> {
+    if (!uid) {
+      const items = JSON.parse(sessionStorage.getItem("me.guest.cart") ?? "[]");
+      if (!Array.isArray(items)) throw new Error("Invalid cart");
+      return {id:"",customerUid:"",items};
+    }
     const snap = await getDoc(doc(db, "marketplaceCarts", uid));
     return snap.exists() ? mapDoc<MarketplaceCart>(snap) : { id: uid, customerUid: uid, items: [] };
   },
   async saveCart(uid: string, items: MarketplaceCartItem[]): Promise<void> {
+    if (!uid) {
+      if (items.length > 50) throw new Error("You can buy up to 50 resources per checkout.");
+      sessionStorage.setItem("me.guest.cart", JSON.stringify(items));
+      return;
+    }
     const currencies = [...new Set(items.map((item) => item.price.currency))];
     await setDoc(doc(db, "marketplaceCarts", uid), { customerUid: uid, items: items.map((item) => ({ ...item, thumbnailUrl: item.thumbnailUrl ?? null })), currency: currencies.length === 1 ? currencies[0] : null, updatedAt: serverTimestamp() }, { merge: true });
   },

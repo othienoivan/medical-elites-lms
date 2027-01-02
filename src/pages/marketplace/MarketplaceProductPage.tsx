@@ -121,13 +121,8 @@ function ProductDetails() {
   }
 
   const handleAddToCart = async () => {
-    if (!currentUser) {
-      navigate("/login");
-      return;
-    }
-
     try {
-      await MarketplaceCommerceService.addToCart(currentUser.uid, product);
+      await MarketplaceCommerceService.addToCart(currentUser?.uid ?? "", product);
       setMessage("Added to cart.");
     } catch (cause) {
       setMessage(

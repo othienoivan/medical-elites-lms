@@ -260,14 +260,14 @@ export default function AppRouter() {
         <Route path="/marketplace/sellers/:sellerId" element={<PublicPageShell><MarketplaceSellerPage /></PublicPageShell>} />
         <Route path="/store/:sellerId" element={<PublicPageShell><MarketplaceSellerPage /></PublicPageShell>} />
         <Route path="/marketplace/sell" element={<ProtectedRoute allowedRoles={TUTOR_ROLES}><MarketplaceSellPage /></ProtectedRoute>} />
-        <Route path="/marketplace/cart" element={<ProtectedRoute allowedRoles={LEARNER_ROLES}><MarketplaceCartPage /></ProtectedRoute>} />
+        <Route path="/marketplace/cart" element={<PublicPageShell><MarketplaceCartPage /></PublicPageShell>} />
         <Route path="/marketplace/wishlist" element={<ProtectedRoute allowedRoles={LEARNER_ROLES}><MarketplaceWishlistPage /></ProtectedRoute>} />
         <Route path="/marketplace/orders" element={<ProtectedRoute allowedRoles={LEARNER_ROLES}><MarketplaceOrdersPage /></ProtectedRoute>} />
         <Route path="/student/marketplace" element={<ProtectedRoute allowedRoles={LEARNER_ROLES}><MarketplaceHomePage /></ProtectedRoute>} />
         <Route path="/student/purchases" element={<ProtectedRoute allowedRoles={LEARNER_ROLES}><MarketplaceOrdersPage /></ProtectedRoute>} />
         <Route path="/student/library" element={<ProtectedRoute allowedRoles={LEARNER_ROLES}><StudentLearningLibraryPage /></ProtectedRoute>} />
         <Route path="/student/wishlist" element={<ProtectedRoute allowedRoles={LEARNER_ROLES}><MarketplaceWishlistPage /></ProtectedRoute>} />
-        <Route path="/marketplace/checkout" element={<ProtectedRoute allowedRoles={LEARNER_ROLES}><MarketplaceCheckoutPage /></ProtectedRoute>} />
+        <Route path="/marketplace/checkout" element={<PublicPageShell><MarketplaceCheckoutPage /></PublicPageShell>} />
         <Route path="/marketplace/insights" element={<ProtectedRoute allowedRoles={LEARNER_ROLES}><MarketplaceBuyerInsightsPage /></ProtectedRoute>} />
         <Route path="/marketplace/seller-analytics" element={<ProtectedRoute allowedRoles={TUTOR_ROLES}><MarketplaceSellerAnalyticsPage /></ProtectedRoute>} />
         <Route path="/tutor/subscription" element={<ProtectedRoute allowedRoles={["tutor"]}><TutorSubscriptionPage /></ProtectedRoute>} />

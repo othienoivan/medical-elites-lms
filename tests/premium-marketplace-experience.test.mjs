@@ -35,7 +35,7 @@ test("checkout preserves server authority, payment choices, redirects and failur
   assert.match(checkout, /submitting\.current/);
   assert.match(checkout, /mixedCurrency/);
   assert.match(checkout, /Unable to load your cart/);
-  assert.match(checkout, /key=\{currentUser\.uid\}/);
+  assert.ok(checkout.includes('key={currentUser?.uid ?? "visitor"}'));
 });
 test("storefront retains publication filter and owner controls, and cache advances", () => {
   const seller = page("MarketplaceSellerPage");

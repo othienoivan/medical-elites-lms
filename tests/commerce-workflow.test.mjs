@@ -39,7 +39,7 @@ test('guest identity requires the verified billing address',()=>{
   assert.equal(policy.validClaim('buyer@example.com','other@example.com',true),false);
   assert.equal(policy.validClaim('buyer@example.com','buyer@example.com',false),false);
 });
-const names=['financeText','safeFinanceId','resolveMarketplaceCoupon','reserveDiscount','cartCoupon','settlement','guestKey','releaseDiscount','fulfilCommerceOrder','validateMarketplaceCoupon','createCommerceCheckout','reconcileCommercePayment'];
+const names=['checkoutCartIds','createMarketplaceCartCheckout','financeText','safeFinanceId','resolveMarketplaceCoupon','reserveDiscount','cartCoupon','settlement','guestKey','releaseDiscount','fulfilCommerceOrder','validateMarketplaceCoupon','createCommerceCheckout','reconcileCommercePayment'];
 const file=ts.createSourceFile('index.ts',source,ts.ScriptTarget.Latest,true);
 const slice=file.statements.filter(n=>names.includes(n.name?.text??n.declarationList?.declarations[0]?.name?.text)).map(n=>n.getText()).join('\n');
 function fixture(){
@@ -57,12 +57,12 @@ function fixture(){
     docs.set(path,v);
   }
   const tx={get:async ref=>doc(ref.path),set:(r,v)=>write(r.path,v),update:(r,v)=>write(r.path,v),create:(r,v)=>{assert(!docs.has(r.path));write(r.path,v)}};
-  const db={collection:c=>({doc:(id=randomUUID())=>({...doc(c+'/'+id),get:async()=>doc(c+'/'+id)}),
+  const db={getAll:async(...refs)=>refs.map(r=>doc(r.path)),collection:c=>({doc:(id=randomUUID())=>({...doc(c+'/'+id),get:async()=>doc(c+'/'+id)}),
     where:(k,_,v)=>({get:async()=>({docs:[...docs.keys()].filter(p=>p.startsWith(c+'/')&&docs.get(p)[k]===v).map(doc)})})}),runTransaction:fn=>fn(tx)};
   const item={productId:'p',tutorId:'tutor',amount:10000,currency:'UGX',title:'Book'};
   docs.set('marketplaceCoupons/SAVE',{code:'SAVE',sellerId:'tutor',status:'active',scope:'store',currency:'UGX',value:20,type:'percentage',usageLimit:1});
-  const env={db,...policy,onCall:(_,fn)=>fn,HttpsError,createHash,randomUUID,financeCurrency:x=>x,
-    resolveCommerceItem:async()=>item,billingTier:async()=>tiers.TIERS.tutor_free,consumeRateLimit:async()=>{},
+  const env={db,marketplaceMoney:s=>s.get("price"),financeAmount:Number,...policy,onCall:(_,fn)=>fn,HttpsError,createHash,randomUUID,financeCurrency:x=>x,
+    resolveCommerceItem:async(_,id)=>({...item,amount:docs.get('marketplaceProducts/'+id)?.price?.amount??item.amount}),billingTier:async()=>tiers.TIERS.tutor_free,consumeRateLimit:async()=>{},
     financeProfile:async()=>({get:()=>null}),syntheticFinanceProfile:()=>({get:()=>null}),
     getAuth:()=>({getUserByEmail:async()=>null}),claimFinanceCommand:async()=>doc('commands/'+randomUUID()),
     safeCommerceReturnUrl:()=> 'https://example.test/student/purchases',
@@ -156,7 +156,7 @@ test('AI rate enforcement and storage resolve active, expired, and unlimited pla
     const record={customerUid:'user',planId,status:'active',currentPeriodEnd:new Date(Date.now()+(active?1:-1)*86400000).toISOString()};
     const snap={exists:true,get:k=>record[k]};
     let count=0;
-    const db={collection:()=>({doc:()=>({get:async()=>snap})}),runTransaction:fn=>fn({get:async()=>({exists:true,get:()=>count}),set:(_,v)=>{count=v.count}})};
+    const db={getAll:async(...refs)=>refs.map(r=>doc(r.path)),collection:()=>({doc:()=>({get:async()=>snap})}),runTransaction:fn=>fn({get:async()=>({exists:true,get:()=>count}),set:(_,v)=>{count=v.count}})};
     const env={db,findTutorSubscription:async()=>snap,...policy,HttpsError,FieldValue:{serverTimestamp:()=>0}};
     const api={};
     new Function('exports',...Object.keys(env),js(part+'\nexport {consumeMediDailyLimit,resolveTenantStorageQuota};'))(api,...Object.values(env));
@@ -187,4 +187,40 @@ test('recovery checks only local orders and verifies the exact reference before 
   assert.equal(await recover(order),true);assert.equal(fulfilments,1);
   assert.equal(await recover({...order,get:k=>k==='status'?'fulfilled':order.get(k)}),true);
   assert.equal(credits,1);assert.equal(calls,3);
+});
+
+test('guest cart reprices products, accepts a store coupon and requires verified ownership for both items',async()=>{
+  const {api,docs,payments,guest}=fixture();
+  for(const id of ['p','q']) docs.set('marketplaceProducts/'+id,{status:'published',sellerId:'tutor',price:{amount:5000,currency:'UGX'}});
+  docs.set('marketplaceCarts/buyer',{items:[{productId:'untouched'}]});
+  const data={...guest.data,cart:true,productIds:['p','q'],expectedTotal:8000,paymentMethod:'mobile_money',phoneNumber:'256770000000'};
+  const request={...guest,data};
+  assert.equal((await api.validateMarketplaceCoupon(request)).totalAmount,8000);
+  await assert.rejects(api.createMarketplaceCartCheckout({...guest,data:{...data,expectedTotal:1}}),{code:'failed-precondition'});
+  const order=await api.createMarketplaceCartCheckout(request);
+  assert.equal(payments.length,1);
+  assert.equal(payments[0].amount,8000);
+  assert.equal(payments[0].payment_options,'mobilemoneyuganda');
+  assert.match(payments[0].redirect_url,/marketplace\/claim/);
+  const claim={auth:{uid:'buyer',token:{email:'other@example.com',email_verified:true}},data:{transactionReference:order.transactionReference,transactionId:'100'}};
+  await assert.rejects(api.reconcileCommercePayment(claim),{code:'permission-denied'});
+  claim.auth.token={email:guest.data.email,email_verified:false};
+  await assert.rejects(api.reconcileCommercePayment(claim),{code:'permission-denied'});
+  assert(!docs.has('commerceEntitlements/buyer_p'));
+  claim.auth.token.email_verified=true;
+  await api.reconcileCommercePayment(claim);
+  await api.reconcileCommercePayment(claim);
+  for(const id of ['p','q']){
+    assert.equal(docs.get('commerceEntitlements/buyer_'+id).status,'active');
+    assert.equal(docs.get('marketplaceProducts/'+id).salesCount,1);
+  }
+  assert.equal(docs.get('marketplaceCoupons/SAVE').redemptions,1);
+  assert.equal(docs.get('marketplaceCarts/buyer').items[0].productId,'untouched');
+});
+test('guest carts reject invalid IDs, duplicate items and unpublished resources before payment',async()=>{
+  const {api,guest,payments}=fixture();
+  for(const productIds of [[],['a/b'],['p','p'],[{}],Array.from({length:51},(_,i)=>String(i)),['missing']]){
+    await assert.rejects(api.createMarketplaceCartCheckout({...guest,data:{...guest.data,productIds,expectedTotal:100}}),{code:productIds[0]==='missing'?'failed-precondition':'invalid-argument'});
+  }
+  assert.equal(payments.length,0);
 });

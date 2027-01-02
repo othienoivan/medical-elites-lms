@@ -27,6 +27,15 @@ export default function ClaimPurchasePage(){
         }
         await currentUser.getIdToken(true);
         await reconcileCommercePayment({transactionReference,transactionId});
+        try {
+          const key="me.cart.order."+transactionReference;
+          const purchased=JSON.parse(sessionStorage.getItem(key) ?? "[]") as string[];
+          if(purchased.length){
+            const items=JSON.parse(sessionStorage.getItem("me.guest.cart") ?? "[]");
+            sessionStorage.setItem("me.guest.cart",JSON.stringify(items.filter((item:{productId:string})=>!purchased.includes(item.productId))));
+            sessionStorage.removeItem(key);
+          }
+        } catch { /* Local cleanup cannot invalidate a verified purchase. */ }
         if(live)setDone(true);
       }catch(e){if(live)setMessage(e instanceof Error?e.message:"Payment could not be verified. Do not pay again.");}
     })();

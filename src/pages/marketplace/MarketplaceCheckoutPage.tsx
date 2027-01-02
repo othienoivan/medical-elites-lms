@@ -9,9 +9,9 @@ function money(amount: number, currency: string) {
   return new Intl.NumberFormat("en-UG", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount);
 }
 export default function MarketplaceCheckoutPage() {
-  const { currentUser, userProfile } = useAuth();
-  if (!currentUser) return <Navigate to="/login" replace/>;
-  return <Checkout key={currentUser.uid} uid={currentUser.uid} name={userProfile?.fullName ?? ""} initialEmail={userProfile?.email ?? currentUser.email ?? ""}/>;
+  const { loading: pendingAuth, currentUser, userProfile } = useAuth();
+  if (pendingAuth) return <p role="status">Loading checkout…</p>;
+  return <Checkout key={currentUser?.uid ?? "visitor"} uid={currentUser?.uid ?? ""} name={userProfile?.fullName ?? ""} initialEmail={userProfile?.email ?? currentUser?.email ?? ""}/>;
 }
 function Checkout({ uid, name, initialEmail }: { uid: string; name: string; initialEmail: string }) {
   const [cart, setCart] = useState<MarketplaceCart | null>(null);
@@ -27,7 +27,7 @@ function Checkout({ uid, name, initialEmail }: { uid: string; name: string; init
   async function apply(){
     if(discount){setCode("");setDiscount(null);setError(null);return;}
     setChecking(true);setError(null);
-    try{setDiscount(await MarketplaceCommerceService.validateCoupon({code,cart:true}));}
+    try{setDiscount(await MarketplaceCommerceService.validateCoupon({code,cart:true,...(!uid ? {productIds:cart?.items.map(item=>item.productId)} : {})}));}
     catch(e){setError(e instanceof Error?e.message:"Coupon could not be checked.");}
     finally{setChecking(false);}
   }
@@ -55,10 +55,12 @@ function Checkout({ uid, name, initialEmail }: { uid: string; name: string; init
     submitting.current = true; setSaving(true); setError(null);
     try {
       const result = await MarketplaceCommerceService.checkout({
+        ...(!uid ? {productIds:cart.items.map(item=>item.productId)} : {}),
         fullName, email, phoneNumber: method === "mobile_money" ? phone.trim() : undefined, paymentMethod: discount?.totalAmount===0?"card":method??"card",expectedTotal:discount?.totalAmount ?? total,couponCode:discount?code:undefined,
         returnUrl: `${window.location.origin}/marketplace/orders?payment=complete`,
-        idempotencyKey: `cart-${uid}-${Date.now()}`,
+        idempotencyKey: `cart-${crypto.randomUUID()}`,
       });
+      if (!uid) sessionStorage.setItem("me.cart.order."+result.transactionReference,JSON.stringify(cart.items.map(item=>item.productId)));
       window.location.assign(result.checkoutUrl);
     } catch (cause) {
       console.error(cause);
@@ -72,7 +74,8 @@ function Checkout({ uid, name, initialEmail }: { uid: string; name: string; init
       <div className="mt-5 rounded-2xl border-t-4 border-brand-gold bg-brand-secondary p-6 text-white sm:p-8"><h1 className="text-3xl font-bold">Secure checkout</h1><p className="mt-2 text-white/80">Review your resources and select how to pay.</p></div>
       {loading ? <p role="status" className="mt-6 rounded-2xl bg-white p-6 text-slate-600">Loading your cart…</p> : !cart ? <div role="alert" className="mt-6 rounded-2xl border border-red-200 bg-red-50 p-5 text-red-800"><p>{error ?? "Unable to load your cart."}</p><button type="button" onClick={() => setAttempt(value => value + 1)} className="mt-3 rounded-lg bg-white px-4 py-2 font-semibold">Retry</button></div> : <div className="mt-6 grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_340px]">
         <form onSubmit={checkout} className="rounded-2xl border border-slate-200 bg-white p-5 sm:p-7">
-          <h2 className="text-xl font-bold text-brand-navy">Your details</h2>
+          <h2 className="text-xl font-bold text-brand-navy">{uid ? "Your details" : "Guest checkout"}</h2>
+          {!uid && <p className="mt-2 text-sm text-slate-600">Pay first, then sign in or create an account and verify this email to access your purchases.</p>}
           <fieldset disabled={saving} className="mt-5 grid gap-5">
             <label className="grid gap-2 text-sm font-semibold text-slate-700">Full name<input required autoComplete="name" className="input" value={fullName} onChange={e => setFullName(e.target.value)}/></label>
             <label className="grid gap-2 text-sm font-semibold text-slate-700">Email<input required type="email" autoComplete="email" className="input" value={email} onChange={e => setEmail(e.target.value)}/></label>

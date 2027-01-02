@@ -1421,29 +1421,54 @@ async function cartCoupon(products:CartLine[],code:string,buyerUid:string){
   return {...coupon,totalAmount:products.reduce((sum,p)=>sum+p.price.amount,0)};
 }
 
+async function checkoutCartIds(uid:string|undefined, supplied:unknown):Promise<string[]> {
+  if (uid) {
+    const cart = await db.collection("marketplaceCarts").doc(uid).get();
+    supplied = cart.get("items")?.map((item:CartLine)=>item.productId);
+  }
+  if (!Array.isArray(supplied) || !supplied.length || supplied.length>50 ||
+      supplied.some(id=>typeof id!=="string" || !id.trim() || id.length>160 || id.includes("/") || id==="." || id==="..") ||
+      new Set(supplied).size!==supplied.length) {
+    throw new HttpsError("invalid-argument","Review your cart and select up to 50 distinct products.");
+  }
+  return supplied;
+}
+
 export const createMarketplaceCartCheckout = onCall(
   { region: "us-central1", timeoutSeconds: 60, secrets: [FLUTTERWAVE_SECRET_KEY] },
   async (request) => {
-    if (!request.auth) throw new HttpsError("unauthenticated", "Please sign in before checkout.");
-    const profile = await financeProfile(request.auth.uid);
     const data = (request.data ?? {}) as Record<string, unknown>;
+    const guest = !request.auth;
+    const guestEmail = financeText(data.email,180).toLowerCase();
+    if (guest) {
+      await consumeRateLimit(guestKey(request.rawRequest.ip || "unknown"),{scope:"guest_checkout",limit:10,windowSeconds:3600});
+      if (!financeText(data.fullName,120) || !Number.isSafeInteger(data.expectedTotal)) {
+        throw new HttpsError("invalid-argument","Enter your name and review your cart total.");
+      }
+    }
+    const uid = request.auth?.uid ?? guestKey(guestEmail);
+    const profile = guest ? syntheticFinanceProfile(uid,{email:guestEmail}) : await financeProfile(uid);
     const fullName = financeText(data.fullName, 120) || String(profile.get("fullName") ?? profile.get("name") ?? "Medical Elites User");
-    const email = financeText(data.email, 180) || String(profile.get("email") ?? request.auth.token.email ?? "");
+    const email = guest ? guestEmail : financeText(data.email, 180) || String(profile.get("email") ?? request.auth?.token.email ?? "");
     const phoneNumber = financeText(data.phoneNumber, 30);
     const paymentMethod = financeText(data.paymentMethod, 30) || "card";
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new HttpsError("invalid-argument", "A valid billing email is required.");
     if (!["card", "mobile_money"].includes(paymentMethod)) throw new HttpsError("invalid-argument", "Unsupported payment method.");
     if (paymentMethod === "mobile_money" && !phoneNumber) throw new HttpsError("invalid-argument", "A Mobile Money number is required.");
-    await consumeRateLimit(request.auth.uid, { scope: "marketplace_cart_checkout", limit: 10, windowSeconds: 3600 });
-    const command = await claimFinanceCommand(request.auth.uid, "marketplace_cart_checkout", data.idempotencyKey);
-    const cartRef = db.collection("marketplaceCarts").doc(request.auth.uid);
-    const cart = await cartRef.get();
-    const rawItems = cart.get("items");
-    if (!cart.exists || !Array.isArray(rawItems) || rawItems.length === 0) throw new HttpsError("failed-precondition", "Your marketplace cart is empty.");
-    const productIds = [...new Set(rawItems.map(item => financeText((item as Record<string, unknown>).productId, 160)).filter(Boolean))];
-    if (productIds.length === 0 || productIds.length > 50) throw new HttpsError("invalid-argument", "The cart contains an invalid number of products.");
+    await consumeRateLimit(uid, { scope: "marketplace_cart_checkout", limit: 10, windowSeconds: 3600 });
+    const command = await claimFinanceCommand(uid, "marketplace_cart_checkout", data.idempotencyKey);
+    const productIds = await checkoutCartIds(request.auth?.uid,data.productIds);
+    let buyerUid = uid;
+    if (guest) {
+      const known = await getAuth().getUserByEmail(email).catch(error=>{
+        if (error.code === "auth/user-not-found") return null;
+        throw error;
+      });
+      if (known?.disabled) throw new HttpsError("permission-denied","Unable to use this checkout email.");
+      buyerUid = known?.uid ?? uid;
+    }
     const productDocs = await Promise.all(productIds.map(id => db.collection("marketplaceProducts").doc(id).get()));
-    const entitlements=await db.getAll(...productIds.flatMap(id=>["commerceEntitlements","productEntitlements"].map(c=>db.collection(c).doc(safeFinanceId(request.auth!.uid+"_"+id)))));
+    const entitlements=await db.getAll(...productIds.flatMap(id=>["commerceEntitlements","productEntitlements"].map(c=>db.collection(c).doc(safeFinanceId(buyerUid+"_"+id)))));
     if(entitlements.some(e=>e.get("status")==="active"))throw new HttpsError("already-exists","Remove items you already own.");
     const products = productDocs.map(snapshot => {
       if (!snapshot.exists || snapshot.get("status") !== "published") throw new HttpsError("failed-precondition", "One or more products are no longer available.");
@@ -1464,49 +1489,50 @@ export const createMarketplaceCartCheckout = onCall(
     const currencies = [...new Set(products.map(product => product.price.currency))];
     if (currencies.length !== 1) throw new HttpsError("failed-precondition", "All cart products must use the same currency.");
     const currency = currencies[0];
-    if(products.some(p=>p.sellerId===request.auth!.uid || !p.sellerId)) throw new HttpsError("failed-precondition","Remove products with missing sellers or your own products.");
+    if(products.some(p=>p.sellerId===buyerUid || !p.sellerId)) throw new HttpsError("failed-precondition","Remove products with missing sellers or your own products.");
     const subtotal=products.reduce((sum,p)=>sum+p.price.amount,0);
-    const appliedCoupon=await cartCoupon(products,codeOf(data.couponCode),request.auth.uid);
+    const appliedCoupon=await cartCoupon(products,codeOf(data.couponCode),buyerUid);
     const amount=subtotal-(appliedCoupon?.discountAmount??0);
     if (data.expectedTotal !== undefined && data.expectedTotal !== amount) {
       throw new HttpsError("failed-precondition", "The total changed. Refresh the page and reapply any coupon before paying.");
     }
     const split=await settlement(products);
-    const txRef = `ME-MKT-${request.auth.uid.slice(0, 8)}-${randomUUID().replaceAll("-", "").slice(0, 18)}`;
+    const txRef = `ME-MKT-${uid.slice(0, 8)}-${randomUUID().replaceAll("-", "").slice(0, 18)}`;
     const orderRef = db.collection("commerceOrders").doc(txRef);
     const invoiceRef = db.collection("invoices").doc();
     const paymentRef = db.collection("payments").doc(txRef);
     const paymentIntentRef = db.collection("paymentIntents").doc(txRef);
     const invoiceNumber = `ME-${new Date().getUTCFullYear()}-${invoiceRef.id.slice(0, 8).toUpperCase()}`;
     await db.runTransaction(async transaction => {
-      await reserveDiscount(transaction,appliedCoupon,request.auth!.uid,txRef);
+      await reserveDiscount(transaction,appliedCoupon,buyerUid,txRef);
       transaction.create(orderRef, {
-        transactionReference: txRef, purpose: "marketplace", title: products.length === 1 ? products[0].title : `${products.length} marketplace products`,
-        customerUid: request.auth!.uid, customerEmail: email, customerName: fullName,
+        transactionReference: txRef, guest, purpose: "marketplace", title: products.length === 1 ? products[0].title : `${products.length} marketplace products`,
+        customerUid: uid, customerEmail: email, customerName: fullName,
         amount: { amount, currency }, status: "pending", invoiceId: invoiceRef.id, itemCount: products.length,
         productIds, items: products,cartCheckout:true,allocations:split.allocations,settlementMode:split.subaccounts.length?"flutterwave_split":"wallet",
         couponId:appliedCoupon?.id??null,couponCode:appliedCoupon?.code??null,discountAmount:appliedCoupon?.discountAmount??0,originalAmount:subtotal, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
       });
       transaction.create(invoiceRef, {
-        number: invoiceNumber, tenantId: profile.get("institutionId") ?? request.auth!.uid, billedToUid: request.auth!.uid, billedToEmail: email,
+        number: invoiceNumber, tenantId: profile.get("institutionId") ?? uid, billedToUid: uid, billedToEmail: email,
         orderId: txRef, purpose: "marketplace", status: "issued", subtotal: { amount:subtotal, currency }, discount: { amount:appliedCoupon?.discountAmount??0, currency }, tax: { amount: 0, currency }, total: { amount, currency },
         issuedAt: FieldValue.serverTimestamp(), dueAt: FieldValue.serverTimestamp(), createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
       });
-      transaction.create(paymentRef, { orderId: txRef, invoiceId: invoiceRef.id, customerUid: request.auth!.uid, provider: "flutterwave", providerReference: txRef, status: "pending", amount: { amount, currency }, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
-      transaction.create(paymentIntentRef, { tenantId: profile.get("institutionId") ?? null, payerUserId: request.auth!.uid, provider: "flutterwave", purpose: "marketplace_purchase", amountMinor: Math.round(amount * 100), currency, status: "pending", externalReference: txRef, idempotencyKey: financeText(data.idempotencyKey, 180), orderId: txRef, invoiceId: invoiceRef.id, metadata: { productIds, paymentMethod }, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+      transaction.create(paymentRef, { orderId: txRef, invoiceId: invoiceRef.id, customerUid: uid, provider: "flutterwave", providerReference: txRef, status: "pending", amount: { amount, currency }, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
+      transaction.create(paymentIntentRef, { tenantId: profile.get("institutionId") ?? null, payerUserId: uid, provider: "flutterwave", purpose: "marketplace_purchase", amountMinor: Math.round(amount * 100), currency, status: "pending", externalReference: txRef, idempotencyKey: financeText(data.idempotencyKey, 180), orderId: txRef, invoiceId: invoiceRef.id, metadata: { productIds, paymentMethod }, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() });
       transaction.update(command, { status: "checkout_created", orderId: txRef, invoiceId: invoiceRef.id, completedAt: FieldValue.serverTimestamp() });
     });
     const secretKey = FLUTTERWAVE_SECRET_KEY.value();
     if (!secretKey) throw new HttpsError("failed-precondition", "Flutterwave is not configured.");
-    const returnUrl = safeCommerceReturnUrl(financeText(data.returnUrl, 500));
+    const destination = safeCommerceReturnUrl(financeText(data.returnUrl, 500));
+    const returnUrl = guest ? new URL(destination).origin+"/marketplace/claim" : destination;
     const appUrl = process.env.APP_URL || "https://medical-elites-lms.web.app";
     if(amount===0 && appliedCoupon){
       await fulfilCommerceOrder(orderRef,"coupon-"+txRef,{status:"successful",tx_ref:txRef,currency,amount:0},"coupon.redeemed");
-      return {checkoutUrl:new URL(returnUrl).origin+"/student/purchases",transactionReference:txRef,invoiceId:invoiceRef.id};
+      return {checkoutUrl:guest?returnUrl+"?tx_ref="+encodeURIComponent(txRef):new URL(returnUrl).origin+"/student/purchases",transactionReference:txRef,invoiceId:invoiceRef.id};
     }
     const gateway = await fetch("https://api.flutterwave.com/v3/payments", {
       method: "POST", headers: { Authorization: `Bearer ${secretKey}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ ...(appliedCoupon?{configurations:{session_duration:15}}:{}), ...(split.subaccounts.length?{subaccounts:split.subaccounts}:{}), tx_ref: txRef, amount, currency, redirect_url: `${returnUrl}${returnUrl.includes("?") ? "&" : "?"}tx_ref=${encodeURIComponent(txRef)}`, payment_options: paymentMethod === "mobile_money" ? "mobilemoneyuganda" : "card", customer: { email, name: fullName, phonenumber: phoneNumber || undefined }, customizations: { title: "Medical Elites Marketplace", description: `${products.length} marketplace product(s)`, logo: `${appUrl}/images/logo.png` }, meta: { purpose: "marketplace", orderId: txRef, customerUid: request.auth.uid, productIds } }),
+      body: JSON.stringify({ ...(appliedCoupon?{configurations:{session_duration:15}}:{}), ...(split.subaccounts.length?{subaccounts:split.subaccounts}:{}), tx_ref: txRef, amount, currency, redirect_url: `${returnUrl}${returnUrl.includes("?") ? "&" : "?"}tx_ref=${encodeURIComponent(txRef)}`, payment_options: paymentMethod === "mobile_money" ? "mobilemoneyuganda" : "card", customer: { email, name: fullName, phonenumber: phoneNumber || undefined }, customizations: { title: "Medical Elites Marketplace", description: `${products.length} marketplace product(s)`, logo: `${appUrl}/images/logo.png` }, meta: { purpose: "marketplace", orderId: txRef, customerUid: uid, productIds } }),
     });
     const result = await gateway.json() as { status?: string; message?: string; data?: { link?: string } };
     if (!gateway.ok || result.status !== "success" || !result.data?.link) {
@@ -1635,7 +1661,7 @@ async function fulfilCommerceOrder(orderRef: FirebaseFirestore.DocumentReference
           transaction.set(db.collection("students").doc(customerUid), { assignedCourseUnitIds: FieldValue.arrayUnion(...linkedIds), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
         }
       }
-      if(freshOrder.get("cartCheckout")===true) transaction.set(db.collection("marketplaceCarts").doc(customerUid), { items: [], currency: null, lastOrderId: txRef, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      if(freshOrder.get("cartCheckout")===true && !freshOrder.get("guest")) transaction.set(db.collection("marketplaceCarts").doc(customerUid), { items: [], currency: null, lastOrderId: txRef, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
     }
     transaction.set(db.collection("financeEvents").doc(), { type: "commerce.payment_verified", aggregateId: txRef, transactionId, purpose: freshOrder.get("purpose"), customerUid: freshOrder.get("customerUid"), amount: freshOrder.get("amount"), createdAt: FieldValue.serverTimestamp() });
   });
@@ -1762,7 +1788,7 @@ export const reconcileCommercePayment = onCall(
     if(order.get("guest") && !order.get("claimedBy")){
       if(!validClaim(String(order.get("customerEmail")),request.auth.token.email,request.auth.token.email_verified))
         throw new HttpsError("permission-denied","Sign in and verify the email used at checkout.");
-      if(order.get("sellerId")===request.auth.uid) throw new HttpsError("permission-denied","You cannot buy your own product.");
+      if(order.get("sellerId")===request.auth.uid || order.get("items")?.some((item:CartLine)=>item.sellerId===request.auth!.uid)) throw new HttpsError("permission-denied","You cannot buy your own product.");
       await consumeRateLimit(request.auth.uid,{scope:"claim_order",limit:12,windowSeconds:3600});
       if(order.get("status")==="paid_unclaimed" && order.get("flutterwaveTransactionId"))transactionId=order.get("flutterwaveTransactionId");
       const free=order.get("amount.amount")===0 && order.get("couponId") && order.get("status")==="paid_unclaimed";
@@ -1990,10 +2016,8 @@ export const validateMarketplaceCoupon = onCall(
     await consumeRateLimit(buyer,{scope:"coupon_check",limit:30,windowSeconds:60});
     const data = (request.data ?? {}) as Record<string, unknown>;
     const code = codeOf(data.code); const productId = financeText(data.productId, 160);
-    if(code && data.cart===true && request.auth){
-      const cart=await db.collection("marketplaceCarts").doc(request.auth.uid).get();
-      const ids=[...new Set<string>((cart.get("items")||[]).map((i:CartLine)=>i.productId))];
-      if(!ids.length || ids.length>50) throw new HttpsError("failed-precondition","Check your cart.");
+    if(code && data.cart===true){
+      const ids=await checkoutCartIds(request.auth?.uid,data.productIds);
       const products=await Promise.all(ids.map(async productId=>{
         const product=await resolveCommerceItem("marketplace",productId);
         return {productId,sellerId:product.tutorId!,price:{amount:product.amount,currency:product.currency}};

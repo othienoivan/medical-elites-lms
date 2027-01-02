@@ -4,6 +4,7 @@ import type { MarketplaceProduct } from "../domain/models";
 import { MarketplaceCommerceRepository } from "../infrastructure/marketplace-commerce-repository";
 
 export type MarketplaceCheckoutInput = {
+  productIds?: string[];
   fullName: string;
   email: string;
   phoneNumber?: string;
@@ -57,7 +58,7 @@ export const MarketplaceCommerceService = {
     return response.data;
   },
 
-  async validateCoupon(input: { code: string; productId?: string; cart?: boolean }): Promise<{ code: string; discountAmount: number; totalAmount: number; currency: string }> {
+  async validateCoupon(input: { code: string; productId?: string; cart?: boolean; productIds?: string[] }): Promise<{ code: string; discountAmount: number; totalAmount: number; currency: string }> {
     const callable = httpsCallable<typeof input, { code: string; discountAmount: number; totalAmount: number; currency: string }>(functions, "validateMarketplaceCoupon");
     const response = await callable(input);
     return response.data;

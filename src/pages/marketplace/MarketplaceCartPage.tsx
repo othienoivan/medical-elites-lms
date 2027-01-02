@@ -1,13 +1,13 @@
 import { ArrowLeft, CreditCard, ShoppingCart, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { Link, Navigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 import useAuth from "../../hooks/useAuth";
 import { MarketplaceCommerceService, type MarketplaceCart } from "../../domains/marketplace";
 function money(amount: number, currency: string) { return new Intl.NumberFormat("en-UG", { style: "currency", currency, maximumFractionDigits: 0 }).format(amount); }
 export default function MarketplaceCartPage() {
-  const { currentUser } = useAuth();
-  if (!currentUser) return <Navigate to="/login" replace/>;
-  return <Cart key={currentUser.uid} uid={currentUser.uid}/>;
+  const { loading: pendingAuth, currentUser } = useAuth();
+  if (pendingAuth) return <p role="status">Loading checkout…</p>;
+  return <Cart key={currentUser?.uid ?? "visitor"} uid={currentUser?.uid ?? ""}/>;
 }
 function Cart({uid}: {uid: string}) {
   const [cart, setCart] = useState<MarketplaceCart | null>(null);
