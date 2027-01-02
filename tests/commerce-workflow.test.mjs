@@ -42,7 +42,7 @@ test('guest identity requires the verified billing address',()=>{
 const names=['checkoutCartIds','createMarketplaceCartCheckout','financeText','safeFinanceId','resolveMarketplaceCoupon','reserveDiscount','cartCoupon','settlement','guestKey','releaseDiscount','fulfilCommerceOrder','validateMarketplaceCoupon','createCommerceCheckout','reconcileCommercePayment'];
 const file=ts.createSourceFile('index.ts',source,ts.ScriptTarget.Latest,true);
 const slice=file.statements.filter(n=>names.includes(n.name?.text??n.declarationList?.declarations[0]?.name?.text)).map(n=>n.getText()).join('\n');
-function fixture(){
+function fixture(envVars={}){
   const docs=new Map(),payments=[];
   function doc(path){
     const value=docs.get(path);
@@ -61,7 +61,7 @@ function fixture(){
     where:(k,_,v)=>({get:async()=>({docs:[...docs.keys()].filter(p=>p.startsWith(c+'/')&&docs.get(p)[k]===v).map(doc)})})}),runTransaction:fn=>fn(tx)};
   const item={productId:'p',tutorId:'tutor',amount:10000,currency:'UGX',title:'Book'};
   docs.set('marketplaceCoupons/SAVE',{code:'SAVE',sellerId:'tutor',status:'active',scope:'store',currency:'UGX',value:20,type:'percentage',usageLimit:1});
-  const env={db,marketplaceMoney:s=>s.get("price"),financeAmount:Number,...policy,onCall:(_,fn)=>fn,HttpsError,createHash,randomUUID,financeCurrency:x=>x,
+  const env={process:{env:envVars},db,marketplaceMoney:s=>s.get("price"),financeAmount:Number,...policy,onCall:(_,fn)=>fn,HttpsError,createHash,randomUUID,financeCurrency:x=>x,
     resolveCommerceItem:async(_,id)=>({...item,amount:docs.get('marketplaceProducts/'+id)?.price?.amount??item.amount}),billingTier:async()=>tiers.TIERS.tutor_free,consumeRateLimit:async()=>{},
     financeProfile:async()=>({get:()=>null}),syntheticFinanceProfile:()=>({get:()=>null}),
     getAuth:()=>({getUserByEmail:async()=>null}),claimFinanceCommand:async()=>doc('commands/'+randomUUID()),
@@ -223,4 +223,51 @@ test('guest carts reject invalid IDs, duplicate items and unpublished resources 
     await assert.rejects(api.createMarketplaceCartCheckout({...guest,data:{...guest.data,productIds,expectedTotal:100}}),{code:productIds[0]==='missing'?'failed-precondition':'invalid-argument'});
   }
   assert.equal(payments.length,0);
+});
+
+function pilotFixture(enabled=true){
+  const f=fixture(enabled?{SPLIT_PILOT_BUYER:'buyer',SPLIT_PILOT_PRODUCT:'p'}:{});
+  const permit={status:'armed',buyerUid:'buyer',sellerId:'tutor',productId:'p',subaccountId:'RS_test',
+    commission:30,expiresAt:{toMillis:()=>Date.now()+600000}};
+  f.docs.set('settlementPilots/singleTutorV1',permit);
+  f.docs.set('sellerSettlementAccounts/tutor',{sellerId:'tutor',status:'verified',subaccountId:'RS_test'});
+  f.docs.set('settlementAccountOwners/RS_test',{sellerId:'tutor'});
+  f.docs.set('marketplaceProducts/p',{sellerId:'tutor',status:'published',price:{amount:1000,currency:'UGX'}});
+  const request={auth:{uid:'buyer',token:{email_verified:true,email:'buyer@example.com'}},
+    data:{purpose:'marketplace',productId:'p',paymentMethod:'mobile_money',phoneNumber:'256770000000',email:'buyer@example.com'}};
+  return {...f,permit,request};
+}
+test('one approved checkout reserves the pilot and replay cannot issue a second payment link',async()=>{
+  const {api,permit,request,payments,docs}=pilotFixture();
+  const result=await api.createCommerceCheckout(request);
+  assert.equal(permit.orderId,result.transactionReference);
+  assert.equal(docs.get('commerceOrders/'+permit.orderId).settlementMode,'flutterwave_split');
+  assert.equal(payments[0].amount,1000);
+  assert.deepEqual(payments[0].subaccounts,[{id:'RS_test',transaction_charge_type:'percentage',transaction_charge:0.3}]);
+  await assert.rejects(api.createCommerceCheckout(request),{code:'failed-precondition'});
+  assert.equal(payments.length,1);
+});
+test('pilot rejects changed recipient, terms, listing, payment method and expired permits',async()=>{
+  for(const change of [
+    f=>f.permit.subaccountId='RS_other',f=>f.permit.commission=5,f=>f.permit.status='off',
+    f=>f.permit.expiresAt={toMillis:()=>0},f=>f.request.data.paymentMethod='card',
+    f=>f.request.auth.token.email_verified=false,f=>f.request.data.couponCode='SAVE',
+    f=>f.docs.delete('settlementAccountOwners/RS_test'),f=>f.docs.delete('sellerSettlementAccounts/tutor'),
+    f=>f.docs.get('marketplaceProducts/p').price.amount=1001,f=>f.docs.get('marketplaceProducts/p').institutionId='school'
+  ]){
+    const f=pilotFixture();change(f);
+    await assert.rejects(f.api.createCommerceCheckout(f.request),{code:'failed-precondition'});
+    assert.equal(f.payments.length,0);
+    assert.equal(f.permit.orderId,undefined);
+  }
+});
+test('disabled pilot, guests and unrelated buyers stay on legacy wallet routing',async()=>{
+  for(const mode of ['disabled','guest','other']){
+    const f=pilotFixture(mode!=='disabled');
+    if(mode==='guest'){delete f.request.auth;f.request.rawRequest={ip:'test'};f.request.data.fullName='Guest'}
+    if(mode==='other') f.request.auth.uid='other';
+    await f.api.createCommerceCheckout(f.request);
+    assert.equal(f.payments[0].subaccounts,undefined);
+    assert.equal(f.permit.status,'armed');
+  }
 });

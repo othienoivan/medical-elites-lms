@@ -1315,7 +1315,15 @@ export const createCommerceCheckout = onCall(
     if (!["card", "mobile_money"].includes(paymentMethod)) throw new HttpsError("invalid-argument", "Unsupported payment method.");
     if (paymentMethod === "mobile_money" && !phoneNumber && checkoutAmount>0) throw new HttpsError("invalid-argument", "A Mobile Money number is required.");
     await consumeRateLimit(uid, { scope: "commerce_checkout", limit: 50, windowSeconds: 3600 });
-    const split: Awaited<ReturnType<typeof settlement>> | null = purpose==="marketplace"?{allocations:[],subaccounts:[]}:null;
+    const pilot = purpose === "marketplace" && !guest &&
+      process.env.SPLIT_PILOT_BUYER === uid && process.env.SPLIT_PILOT_PRODUCT === itemId;
+    const rejectPilot = () => new HttpsError("failed-precondition", "Pilot checkout unavailable. Contact finance before retrying.");
+    if (pilot && (checkoutAmount !== 1000 || item.currency !== "UGX" || appliedCoupon ||
+        item.institutionId || !item.tutorId || item.productId !== itemId || paymentMethod !== "mobile_money" ||
+        request.auth?.token.email_verified !== true || request.auth.token.email !== email)) throw rejectPilot();
+    const split: Awaited<ReturnType<typeof settlement>> | null = purpose === "marketplace"
+      ? pilot ? await settlement([{sellerId:item.tutorId!,price:{amount:checkoutAmount}}])
+        : {allocations:[],subaccounts:[]} : null;
     const command = await claimFinanceCommand(uid, "commerce_checkout", data.idempotencyKey);
     const txRef = `ME-COM-${uid.slice(0, 8)}-${randomUUID().replaceAll("-", "").slice(0, 18)}`;
     const orderRef = db.collection("commerceOrders").doc(txRef);
@@ -1325,6 +1333,29 @@ export const createCommerceCheckout = onCall(
     const now = new Date();
     const invoiceNumber = `ME-${now.getUTCFullYear()}-${invoiceRef.id.slice(0, 8).toUpperCase()}`;
     await db.runTransaction(async transaction => {
+      if (pilot) {
+        const permit = db.collection("settlementPilots").doc("singleTutorV1");
+        const approval = await transaction.get(permit);
+        const route = split?.subaccounts[0];
+        const expires = approval.get("expiresAt")?.toMillis?.();
+        if (!route || approval.get("status") !== "armed" || approval.get("orderId") ||
+            !Number.isFinite(expires) || expires <= Date.now() || expires > Date.now()+3600000 ||
+            approval.get("buyerUid") !== uid || approval.get("productId") !== itemId ||
+            approval.get("sellerId") !== item.tutorId || approval.get("subaccountId") !== route.id ||
+            approval.get("commission") !== split?.allocations[0]?.commission) throw rejectPilot();
+        const [link, owner, listing] = await Promise.all([
+          transaction.get(db.collection("sellerSettlementAccounts").doc(item.tutorId!)),
+          transaction.get(db.collection("settlementAccountOwners").doc(route.id)),
+          transaction.get(db.collection("marketplaceProducts").doc(itemId)),
+        ]);
+        if (link.get("status") !== "verified" || link.get("sellerId") !== item.tutorId ||
+            link.get("subaccountId") !== route.id || owner.get("sellerId") !== item.tutorId ||
+            listing.get("sellerId") !== item.tutorId || listing.get("status") !== "published" ||
+            listing.get("institutionId") || marketplaceMoney(listing).amount !== 1000 ||
+            marketplaceMoney(listing).currency !== "UGX") throw rejectPilot();
+        // Consume with order creation. Never retry an ambiguous gateway response automatically.
+        transaction.update(permit,{status:"reserved",orderId:txRef,reservedAt:FieldValue.serverTimestamp()});
+      }
       await reserveDiscount(transaction,appliedCoupon,couponBuyer,txRef);
       transaction.create(orderRef, {
         transactionReference: txRef, guest, settlementMode:split?.subaccounts.length?"flutterwave_split":split?"wallet":null, allocations:split?.allocations??[], purpose, itemId, planId: item.planId ?? null, productId: item.productId ?? null,
@@ -1370,7 +1401,7 @@ export const createCommerceCheckout = onCall(
       method: "POST",
       headers: { Authorization: `Bearer ${secretKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({
-        ...(appliedCoupon?{configurations:{session_duration:15}}:{}), ...(split?.subaccounts.length?{subaccounts:split.subaccounts}:{}), tx_ref: txRef, amount: checkoutAmount, currency: item.currency,
+        ...((pilot || appliedCoupon)?{configurations:{session_duration:15}}:{}), ...(split?.subaccounts.length?{subaccounts:split.subaccounts}:{}), tx_ref: txRef, amount: checkoutAmount, currency: item.currency,
         redirect_url: `${returnUrl}${returnUrl.includes("?") ? "&" : "?"}tx_ref=${encodeURIComponent(txRef)}`,
         payment_options: paymentMethod === "mobile_money" ? "mobilemoneyuganda" : "card",
         customer: { email, name: fullName, phonenumber: phoneNumber || undefined },
