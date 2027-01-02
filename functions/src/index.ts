@@ -23,8 +23,8 @@ export { recordLessonStudyTime, getStudentCourseProgress, getTutorLearningAnalyt
 
 initializeApp();
 
-const OPENAI_API_KEY = defineSecret("OPENAI_API_KEY");
-const DAILY_API_KEY = defineSecret("DAILY_API_KEY");
+const OPENAI_API_KEY = {name:"OPENAI_API_KEY",value(){throw Error("Unavailable in isolated storage package")}} as unknown as ReturnType<typeof defineSecret>;
+const DAILY_API_KEY = {name:"DAILY_API_KEY",value(){throw Error("Unavailable in isolated storage package")}} as unknown as ReturnType<typeof defineSecret>;
 const db = getFirestore();
 
 const LIVE_CLASS_CORS = [
@@ -372,7 +372,7 @@ export const medicalElitesAi = onCall(
 
 const FLUTTERWAVE_SECRET_KEY = defineSecret("FLUTTERWAVE_SECRET_KEY");
 const FLUTTERWAVE_WEBHOOK_SECRET = defineSecret("FLUTTERWAVE_WEBHOOK_SECRET");
-const FLUTTERWAVE_MONTHLY_PLAN_ID = defineSecret("FLUTTERWAVE_MONTHLY_PLAN_ID");
+const FLUTTERWAVE_MONTHLY_PLAN_ID = {name:"FLUTTERWAVE_MONTHLY_PLAN_ID",value(){throw Error("Unavailable in isolated storage package")}} as unknown as ReturnType<typeof defineSecret>;
 
 type DonationCheckoutData = {
   amount?: unknown;
@@ -1142,10 +1142,27 @@ async function releaseDiscount(id:string,ref:string){
 
 async function resolveCommerceItem(purpose: CommercePurpose, id: string): Promise<{ title: string; amount: number; currency: FinanceCurrency; tenantId?: string; tutorId?: string; institutionId?: string; planId?: string; productId?: string; productType?: string; courseUnitId?: string; linkedResourceIds?: string[]; accessType?: string; accessDays?: number }> {
   if (purpose === "subscription") {
-    const selected=tier(id);
-    if(id==="student_ai") return {title:"Student AI",amount:10000,currency:"UGX",planId:id};
-    if(selected && selected.price>0) return {title:"Medical Elites "+selected.name,amount:selected.price,currency:"UGX",planId:id};
-    throw new HttpsError("failed-precondition","Choose Plus or Pro. Go needs no payment.");
+    const canonicalPlan = await db.collection("plans").doc(id).get();
+    if (canonicalPlan.exists) {
+      const active = canonicalPlan.get("isActive") === true || canonicalPlan.get("status") === "active";
+      const audience = String(canonicalPlan.get("audience") ?? "");
+      if (!active || audience !== "tutor") throw new HttpsError("not-found", "The selected tutor subscription plan is unavailable.");
+      const amount = financeAmount(canonicalPlan.get("priceMinor"));
+      if (amount <= 0) throw new HttpsError("failed-precondition", "Free Tutor does not require a payment checkout.");
+      return {
+        title: String(canonicalPlan.get("name") ?? "Medical Elites tutor subscription"),
+        amount,
+        currency: financeCurrency(canonicalPlan.get("currency") ?? "UGX"),
+        planId: canonicalPlan.id,
+      };
+    }
+
+    // Compatibility with older finance plan records while the platform migrates
+    // all paid tutor plans to the canonical `plans` collection.
+    const legacyPlan = await db.collection("financePlans").doc(id).get();
+    if (!legacyPlan.exists || legacyPlan.get("active") === false) throw new HttpsError("not-found", "The selected subscription plan is unavailable.");
+    const price = legacyPlan.get("price") as { amount?: unknown; currency?: unknown } | undefined;
+    return { title: String(legacyPlan.get("name") ?? "Medical Elites subscription"), amount: financeAmount(price?.amount), currency: financeCurrency(price?.currency), planId: legacyPlan.id };
   }
   let snap = await db.collection("marketplaceProducts").doc(id).get();
   const isMarketplaceListing = snap.exists;
@@ -1266,18 +1283,10 @@ export const createCommerceCheckout = onCall(
     }
     if(guest && !financeText(data.fullName,120)) throw new HttpsError("invalid-argument","Enter your name.");
     const profile = guest?syntheticFinanceProfile(uid,{email:guestEmail}):await financeProfile(uid);
-    const studentAI=purpose==="subscription" && itemId==="student_ai";
-    if(purpose==="subscription" && profile.get("role")!==(studentAI?"student":"tutor")) throw new HttpsError("permission-denied","This plan is not available to your account.");
-
     const item = await resolveCommerceItem(purpose, itemId);
     const customerTenantId = purpose === "subscription"
-      ? studentAI ? "student_ai_"+uid : await resolveTutorSubscriptionTenant(uid, profile)
+      ? await resolveTutorSubscriptionTenant(uid, profile)
       : (item.tenantId ?? financeText(profile.get("activeTenantId"), 128) ?? financeText(profile.get("institutionId"), 128) ?? null);
-    if(purpose==="subscription"&&!studentAI){
-      const tenant=await db.collection("tenants").doc(customerTenantId!).get();
-      if(tenant.get("ownerUserId")!==uid||tenant.get("type")!=="independent_tutor")
-        throw new HttpsError("permission-denied","Choose your personal tutor workspace to subscribe.");
-    }
     if (purpose === "subscription" && item.planId) await assertTutorPlanCanBePurchased(customerTenantId!, item.planId);
     const couponCode = codeOf(data.couponCode);
     const appliedCoupon = purpose === "marketplace" && item.productId && item.tutorId ? await resolveMarketplaceCoupon({ code: couponCode, buyerUid: couponBuyer, productId: item.productId, sellerId: item.tutorId, amount: item.amount, currency: item.currency }) : null;
@@ -1306,7 +1315,7 @@ export const createCommerceCheckout = onCall(
     if (!["card", "mobile_money"].includes(paymentMethod)) throw new HttpsError("invalid-argument", "Unsupported payment method.");
     if (paymentMethod === "mobile_money" && !phoneNumber && checkoutAmount>0) throw new HttpsError("invalid-argument", "A Mobile Money number is required.");
     await consumeRateLimit(uid, { scope: "commerce_checkout", limit: 50, windowSeconds: 3600 });
-    const split=purpose==="marketplace"?await settlement([{sellerId:item.tutorId!,price:{amount:checkoutAmount}}]):null;
+    const split: Awaited<ReturnType<typeof settlement>> | null = purpose==="marketplace"?{allocations:[],subaccounts:[]}:null;
     const command = await claimFinanceCommand(uid, "commerce_checkout", data.idempotencyKey);
     const txRef = `ME-COM-${uid.slice(0, 8)}-${randomUUID().replaceAll("-", "").slice(0, 18)}`;
     const orderRef = db.collection("commerceOrders").doc(txRef);
@@ -1326,7 +1335,7 @@ export const createCommerceCheckout = onCall(
         items: item.productId ? [{ productId: item.productId, title: item.title, sellerId: item.tutorId ?? null, institutionId: item.institutionId ?? null, tenantId: item.tenantId ?? null, type: item.productType ?? null, courseUnitId: item.courseUnitId ?? null, linkedResourceIds: [...new Set([...(item.linkedResourceIds ?? []), ...(item.courseUnitId ? [item.courseUnitId] : [])])], accessType: item.accessType ?? "lifetime", accessDays: item.accessDays ?? 0, price: { amount: checkoutAmount, currency: item.currency } }] : [],
         productIds: item.productId ? [item.productId] : [], itemCount: item.productId ? 1 : 0,
         couponId: appliedCoupon?.id ?? null, couponCode: appliedCoupon?.code ?? null, discountAmount: appliedCoupon?.discountAmount ?? 0, originalAmount: item.amount,
-        billingCycle: purpose==="subscription"?"monthly":null, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+        billingCycle: financeText(data.billingCycle, 20) || null, createdAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
       });
       transaction.create(invoiceRef, {
         number: invoiceNumber, tenantId: customerTenantId ?? uid,
@@ -1496,7 +1505,7 @@ export const createMarketplaceCartCheckout = onCall(
     if (data.expectedTotal !== undefined && data.expectedTotal !== amount) {
       throw new HttpsError("failed-precondition", "The total changed. Refresh the page and reapply any coupon before paying.");
     }
-    const split=await settlement(products);
+    const split: Awaited<ReturnType<typeof settlement>> = {allocations:[],subaccounts:[]};
     const txRef = `ME-MKT-${uid.slice(0, 8)}-${randomUUID().replaceAll("-", "").slice(0, 18)}`;
     const orderRef = db.collection("commerceOrders").doc(txRef);
     const invoiceRef = db.collection("invoices").doc();
@@ -1614,7 +1623,7 @@ async function fulfilCommerceOrder(orderRef: FirebaseFirestore.DocumentReference
       const cycle = String(freshOrder.get("billingCycle") ?? "monthly");
       if (cycle === "annual") end.setUTCFullYear(end.getUTCFullYear() + 1);
       else if (cycle === "quarterly") end.setUTCMonth(end.getUTCMonth() + 3);
-      else end.setTime(nextMonth(start).getTime());
+      else end.setUTCMonth(end.getUTCMonth() + 1);
 
       transaction.set(subscriptionRef, {
         tenantId, customerUid, planId, status: "active", source: "flutterwave",
@@ -1633,7 +1642,7 @@ async function fulfilCommerceOrder(orderRef: FirebaseFirestore.DocumentReference
         action: isSameActivePlan ? "renewed" : "activated", billingCycle: cycle, periodStart: start.toISOString(), periodEnd: end.toISOString(),
         amount: freshOrder.get("amount"), createdAt: FieldValue.serverTimestamp(),
       });
-      if(planId!=="student_ai") transaction.set(db.collection("tenants").doc(tenantId), {
+      transaction.set(db.collection("tenants").doc(tenantId), {
         planId, subscriptionStatus: "active", status: "active", trialEndsAt: null,
         updatedAt: FieldValue.serverTimestamp(),
       }, { merge: true });
@@ -7188,7 +7197,7 @@ async function resolveTenantStorageQuota(tenantId: string): Promise<{
 
 export const onStorageObjectFinalized = onObjectFinalized(
   {
-    region: "us-east1",
+    region: "us-central1",
     memory: "256MiB",
     timeoutSeconds: 60,
   },
@@ -7341,7 +7350,7 @@ export const onStorageObjectFinalized = onObjectFinalized(
 
 export const onStorageObjectDeleted = onObjectDeleted(
   {
-    region: "us-east1",
+    region: "us-central1",
     memory: "256MiB",
     timeoutSeconds: 60,
   },

@@ -91,18 +91,6 @@ service firebase.storage {
         && request.resource.metadata.tenantId == tenantId;
     }
 
-    function reservedUpload(tenant, path) {
-      let id = request.resource.metadata.storageReservationId;
-      let reservation = firestore.get(/databases/(default)/documents/storageReservations/$(id)).data;
-      return id.matches('[a-f0-9-]{36}')
-        && reservation.status == 'reserved'
-        && reservation.uploaderUid == request.auth.uid
-        && reservation.tenantId == tenant
-        && reservation.filePath == path
-        && reservation.reservedBytes == request.resource.size
-        && reservation.expiresAtTimestamp > request.time;
-    }
-
     function resourceOwnedBy(userId) {
       return resource != null
         && resource.metadata != null
@@ -110,30 +98,24 @@ service firebase.storage {
         && resource.metadata.uploaderUid == userId;
     }
 
-    function isPrivateExamination(folder) {
-      return folder == 'examination-private'
-        || (resource != null && resource.metadata != null
-          && resource.metadata.keys().hasAny(['resourceType'])
-          && resource.metadata.resourceType in ['examination-paper', 'examination-marking-guide']);
-    }
-
     match /tenants/{tenantId}/{allPaths=**} {
       allow read, write: if false;
     }
 
     match /tenants/{tenantId}/uploads/{uploaderUid}/{folder}/{fileName} {
-      allow read: if belongsToTenant(tenantId)
-        && (!isPrivateExamination(folder)
-          || (isTutorOrAdmin() && (request.auth.uid == uploaderUid || isAdmin())));
+      allow read: if belongsToTenant(tenantId);
 
-      allow create: if resource == null && belongsToTenant(tenantId)
+      allow create: if belongsToTenant(tenantId)
         && request.auth.uid == uploaderUid
         && isTutorOrAdmin()
         && hasTenantMetadata(tenantId, uploaderUid)
-        && reservedUpload(tenantId, 'tenants/' + tenantId + '/uploads/' + uploaderUid + '/' + folder + '/' + fileName)
         && validAllowedUpload();
 
-      allow update: if false;
+      allow update: if belongsToTenant(tenantId)
+        && request.auth.uid == uploaderUid
+        && resourceOwnedBy(uploaderUid)
+        && hasTenantMetadata(tenantId, uploaderUid)
+        && validAllowedUpload();
 
       allow delete: if belongsToTenant(tenantId)
         && (request.auth.uid == uploaderUid || isAdmin())
@@ -146,18 +128,20 @@ service firebase.storage {
 
     match /users/{userId}/uploads/{folder}/{fileName} {
       allow read: if signedIn()
-        && (isPrivateExamination(folder)
-          ? (isTutorOrAdmin() && request.auth.uid == userId)
-          : (request.auth.uid == userId || isTutorOrAdmin()));
+        && (request.auth.uid == userId || isTutorOrAdmin());
 
-      allow create: if resource == null && signedIn()
+      allow create: if signedIn()
         && request.auth.uid == userId
         && isTutorOrAdmin()
         && hasUploaderMetadata(userId)
-        && reservedUpload('tutor_' + userId, 'users/' + userId + '/uploads/' + folder + '/' + fileName)
         && validAllowedUpload();
 
-      allow update: if false;
+      allow update: if signedIn()
+        && request.auth.uid == userId
+        && isTutorOrAdmin()
+        && resourceOwnedBy(userId)
+        && hasUploaderMetadata(userId)
+        && validAllowedUpload();
 
       allow delete: if signedIn()
         && (request.auth.uid == userId || isAdmin())
@@ -181,7 +165,6 @@ service firebase.storage {
 
     match /{folder}/{fileName} {
       allow read: if signedIn()
-        && !isPrivateExamination(folder)
         && folder in [
           'images',
           'pdfs',
@@ -213,3 +196,4 @@ service firebase.storage {
     }
   }
 }
+

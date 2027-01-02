@@ -1,4 +1,3 @@
-import StudentAiOffer from "../components/marketplace/StudentAiOffer";
 import {
   Brain,
   BookOpen,
@@ -187,7 +186,6 @@ export default function AiAssistantPage() {
         </div>
       </section>
 
-      {userProfile?.role==="student" && <StudentAiOffer/>}
       <section className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         {templates.map((template) => {
           const Icon = template.icon;

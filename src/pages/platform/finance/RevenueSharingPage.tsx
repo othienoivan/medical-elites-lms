@@ -1,4 +1,3 @@
-import {SettlementReview} from "../../../components/marketplace/SettlementSetup";
 import { useEffect, useMemo, useState } from "react";
 import PlatformLayout from "../../../components/platform/PlatformLayout";
 import { FinanceService, type CommissionRule } from "../../../domains/finance";
@@ -48,7 +47,6 @@ export default function RevenueSharingPage() {
 
   return (
     <PlatformLayout title="Revenue Sharing" subtitle="Configure and preview automatic platform, institution and tutor revenue allocation.">
-      <SettlementReview/>
       {error && <p className="mb-4 rounded-xl bg-red-50 p-4 text-red-700">{error}</p>}
       {message && <p className="mb-4 rounded-xl bg-emerald-50 p-4 text-emerald-700">{message}</p>}
 

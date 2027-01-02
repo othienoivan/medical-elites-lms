@@ -1,4 +1,3 @@
-import { TUTOR_PLANS } from "../models/defaultPlans";
 import {
   collection,
   doc,
@@ -71,8 +70,6 @@ export async function getUserTenantMemberships(userId: string): Promise<TenantMe
 export async function getPlan(planId: string): Promise<Plan | null> {
   const id = cleanId(planId);
   if (!id) return null;
-  const fixed=TUTOR_PLANS.find(plan=>plan.id===id);
-  if(fixed)return fixed;
   const snapshot = await getDoc(doc(db, "plans", id));
   if (!snapshot.exists()) return null;
 

@@ -1,4 +1,3 @@
-import useInstitutionFinance from "../../hooks/useInstitutionFinance";
 import PortalBrand from "../ui/PortalBrand";
 import { useState, type ReactNode } from "react";
 import {
@@ -59,7 +58,6 @@ const labels: Record<string, string> = {
 };
 
 function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
-  const finance=useInstitutionFinance();
   const navigate = useNavigate();
   async function logout() { await logoutUser(); navigate("/login", { replace: true }); }
   return <div className="flex h-full flex-col bg-brand-secondary text-white">
@@ -71,7 +69,7 @@ function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     <nav className="flex-1 space-y-6 overflow-y-auto p-4">
       {groups.map((group) => <div key={group.title}>
         <p className="mb-2 px-3 text-xs font-bold uppercase tracking-wider text-slate-400">{group.title}</p>
-        <div className="space-y-1">{group.items.filter(item=>item.path!=="/finance" || finance).map((item) => {
+        <div className="space-y-1">{group.items.map((item) => {
           const Icon = item.icon;
           return <NavLink key={item.path} to={item.path} end={item.end} onClick={onNavigate}
             className={({ isActive }) => `flex min-h-11 items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${isActive ? "bg-brand-primary text-brand-on-primary shadow-sm" : "text-slate-200 hover:bg-white/10 hover:text-white"}`}>

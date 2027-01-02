@@ -13,7 +13,7 @@ type ProductAnalytics = {
   id: string; title: string; status: string; sales: number; revenue: number; currency: string; customers: number; uniqueViewers: number; ratingAverage: number; ratingCount: number;
 };
 type AnalyticsResponse = {
-  totals: { directTotals?: {seller:number;fee:number;platform:number;lines:number;flatLines:number}; uniqueViewers: number; orders: number; customers: number; refunds: number; revenueByCurrency: Record<string, number> };
+  totals: { uniqueViewers: number; orders: number; customers: number; refunds: number; revenueByCurrency: Record<string, number> };
   products: ProductAnalytics[];
 };
 
@@ -46,7 +46,6 @@ export default function MarketplaceSellerAnalyticsPage() {
     return values.map(([currency, value]) => money(value, currency)).join(" Â· ");
   }, [data]);
 
-  const direct = data?.totals.directTotals;
   const cards = [
     ["Unique product viewers", data?.totals.uniqueViewers ?? 0, Eye],
     ["Verified sales", data?.totals.orders ?? 0, ShoppingBag],
@@ -73,12 +72,6 @@ export default function MarketplaceSellerAnalyticsPage() {
         {cards.map(([label, value, Icon]) => <Card key={label}><Icon className="text-cyan-700"/><p className="mt-4 text-sm text-slate-500">{label}</p><p className="mt-1 text-2xl font-black text-slate-950">{loading ? "â€¦" : value}</p></Card>)}
       </div>
 
-      {direct && direct.lines>0 && <Card className="mt-7">
-        <h3 className="text-xl font-black">Direct payments</h3>
-        <p className="mt-2">Estimated tutor earnings · {money(direct.seller,"UGX")}</p>
-        {direct.lines>direct.flatLines && <p>Single-seller processing fees · {money(direct.fee,"UGX")} · Platform commission · {money(direct.platform,"UGX")}</p>}
-        <p className="mt-2 text-sm text-slate-600">Includes {direct.lines} items with gateway data. Mixed carts use the agreed fixed seller share. Check Flutterwave for payout confirmation.</p>
-      </Card>}
       <Card className="mt-7">
         <div className="flex items-center justify-between gap-3"><h3 className="text-xl font-black">Product performance</h3><span className="text-sm text-slate-500">Refunded/revoked: {data?.totals.refunds ?? 0}</span></div>
         {loading ? <p className="py-6 text-slate-600">Loading product performanceâ€¦</p> : !data?.products.length ? <p className="py-6 text-slate-600">No products yet.</p> : (

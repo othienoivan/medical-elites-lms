@@ -1,0 +1,1 @@
+const api=require("./lib/index.js");for(const n of ["reconcileTutorMarketplaceRevenue","reconcileCommercePayment","flutterwaveCommerceWebhook","recoverPendingCommercePayments","validateMarketplaceCoupon","upsertMarketplaceCoupon","createCommerceCheckout","createMarketplaceCartCheckout"])exports[n]=api[n]
