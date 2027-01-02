@@ -8,7 +8,7 @@ import {
   onAuthStateChanged,
   type User as FirebaseUser,
 } from "firebase/auth";
-import { doc, getDoc, onSnapshot } from "firebase/firestore";
+import { doc, onSnapshot, type DocumentData } from "firebase/firestore";
 
 import { auth, db } from "../config/firebase";
 import type { AppUser, UserRole } from "../models/User";
@@ -23,25 +23,8 @@ function isUserRole(value: unknown): value is UserRole {
   return value === "student" || value === "tutor" || value === "admin";
 }
 
-async function loadUserProfile(user: FirebaseUser): Promise<AppUser> {
-  const profileSnapshot = await getDoc(doc(db, "users", user.uid));
-
-  if (!profileSnapshot.exists()) {
-    return {
-      uid: user.uid,
-      fullName: user.displayName || user.email || "User",
-      email: user.email || "",
-      role: "student",
-      profilePhoto: user.photoURL || "",
-      enrolledCourses: [],
-      isActive: true,
-      createdAt: null,
-      updatedAt: null,
-    };
-  }
-
-  const data = profileSnapshot.data();
-
+function readProfile(user: FirebaseUser, data: DocumentData): AppUser {
+  if ((data.uid != null && data.uid !== user.uid) || !isUserRole(data.role)) throw new Error("Invalid account profile");
   return {
     uid: user.uid,
     fullName:
@@ -50,7 +33,7 @@ async function loadUserProfile(user: FirebaseUser): Promise<AppUser> {
         : user.displayName || user.email || "User",
     email:
       typeof data.email === "string" ? data.email : user.email || "",
-    role: isUserRole(data.role) ? data.role : "student",
+    role: data.role,
     platformRole: data.platformRole === "super_admin" || data.platformRole === "platform_support" || data.platformRole === "platform_finance" ? data.platformRole : undefined,
     requestedRole: isUserRole(data.requestedRole) ? data.requestedRole : undefined,
     tenantId: typeof data.tenantId === "string" ? data.tenantId : undefined,
@@ -65,7 +48,7 @@ async function loadUserProfile(user: FirebaseUser): Promise<AppUser> {
     yearOfStudy: typeof data.yearOfStudy === "string" ? data.yearOfStudy : undefined,
     semester: typeof data.semester === "string" ? data.semester : undefined,
     studentGroupId: typeof data.studentGroupId === "string" ? data.studentGroupId : undefined,
-    onboardingSource: data.onboardingSource,
+    onboardingSource: data.onboardingSource as AppUser["onboardingSource"],
     registrationLinkId: typeof data.registrationLinkId === "string" ? data.registrationLinkId : undefined,
     profilePhoto:
       typeof data.profilePhoto === "string" ? data.profilePhoto : "",
@@ -93,60 +76,50 @@ export function AuthProvider({ children }: AuthProviderProps) {
   useEffect(() => {
     let unsubscribeProfile: (() => void) | null = null;
 
-    const unsubscribeAuth = onAuthStateChanged(auth, async (user) => {
+    let generation = 0;
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      const session = ++generation;
       unsubscribeProfile?.();
       unsubscribeProfile = null;
       setCurrentUser(user);
       setUserProfile(null);
       setProfileError(null);
+      setLoading(Boolean(user));
+      if (!user) return;
 
-      if (!user) {
+      let synchronized = false;
+      const fail = () => {
+        if (session !== generation) return;
+        setUserProfile(null);
+        setProfileError("Your account profile could not be loaded. Please try again.");
         setLoading(false);
-        return;
-      }
-
-      setLoading(true);
-
-      try {
-        let profile = await loadUserProfile(user);
-
-        if (profile.role === "student") {
-          try {
-            await synchronizeStudentIdentity(user.uid, user.email);
-            profile = await loadUserProfile(user);
-          } catch (identityError) {
-            console.error("Failed to synchronize student identity:", identityError);
-          }
+      };
+      // Firebase signs in before registration writes the profile. Keep listening
+      // for the committed document without inventing a role or syncing a student.
+      unsubscribeProfile = onSnapshot(doc(db, "users", user.uid), {includeMetadataChanges:true}, snapshot => {
+        if (session !== generation || snapshot.metadata.hasPendingWrites) return;
+        if (!snapshot.exists()) {
+          if (snapshot.metadata.fromCache) return;
+          setUserProfile(null);
+          setProfileError("Registration is incomplete. Finish setting up your account.");
+          setLoading(false);
+          return;
         }
-
-        setUserProfile(profile);
-        setLoading(false);
-
-        // Keep academic access fields current after registration-link claims,
-        // tutor assignments and administrative changes. Without this listener,
-        // the app retained the pre-claim profile until the next sign-in.
-        unsubscribeProfile = onSnapshot(
-          doc(db, "users", user.uid),
-          async () => {
-            try {
-              setUserProfile(await loadUserProfile(user));
-              setProfileError(null);
-            } catch (profileLoadError) {
-              console.error("Failed to refresh user profile:", profileLoadError);
-            }
-          },
-          (snapshotError) => {
-            console.error("Failed to observe user profile:", snapshotError);
+        try {
+          const profile = readProfile(user, snapshot.data());
+          setUserProfile(profile);
+          setProfileError(null);
+          setLoading(false);
+          if (!synchronized && !snapshot.metadata.fromCache && profile.role === "student" && profile.isActive) {
+            synchronized = true;
+            void synchronizeStudentIdentity(user.uid, user.email).catch(error =>
+              console.error("Failed to synchronize student identity:", error));
           }
-        );
-      } catch (error) {
-        console.error("Failed to load user profile:", error);
-        setProfileError("Your account profile could not be loaded.");
-        setLoading(false);
-      }
+        } catch { fail(); }
+      }, fail);
     });
-
     return () => {
+      generation++;
       unsubscribeProfile?.();
       unsubscribeAuth();
     };

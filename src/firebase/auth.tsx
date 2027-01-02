@@ -2,7 +2,6 @@ import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   signOut,
-  sendEmailVerification,
   sendPasswordResetEmail,
 } from "firebase/auth";
 
@@ -17,8 +16,6 @@ export const registerUser = async (
     email,
     password
   );
-
-  await sendEmailVerification(credential.user);
 
   return credential.user;
 };

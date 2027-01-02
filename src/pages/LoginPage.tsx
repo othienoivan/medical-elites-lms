@@ -28,7 +28,7 @@ function isPortalRole(value: string | null): value is PortalRole {
 export default function LoginPage() {
   const navigate = useNavigate();
   const location = useLocation();
-  const { currentUser, userProfile, loading: authLoading } = useAuth();
+  const { currentUser, userProfile, profileError, loading: authLoading } = useAuth();
 
   const searchParams = useMemo(() => new URLSearchParams(location.search), [location.search]);
   const initialRole = isPortalRole(searchParams.get("role")) ? searchParams.get("role") as PortalRole : "student";
@@ -175,6 +175,10 @@ export default function LoginPage() {
 
           <Card className="mx-auto mt-8 w-full max-w-md border-t-4 border-t-brand-gold shadow-lg shadow-slate-900/5">
             <h2 className="text-center text-2xl font-bold text-slate-950">{selectedRole.charAt(0).toUpperCase() + selectedRole.slice(1)} Login</h2>
+            {currentUser && !authLoading && profileError && <p role="alert" className="mt-4 text-red-700">
+              {profileError} {profileError.startsWith("Registration is incomplete") && selectedRole !== "admin" &&
+                <Link className="underline" to={`/register?role=${selectedRole}&resume=1`}>Finish registration</Link>}
+            </p>}
             {error && <div className="mt-5 rounded-lg border border-red-200 bg-red-50 p-3 text-red-700">{error}</div>}
             {passwordResetMessage && <div className="mt-5 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-emerald-800">{passwordResetMessage}</div>}
 

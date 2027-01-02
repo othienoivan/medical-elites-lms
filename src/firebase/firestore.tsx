@@ -1,4 +1,4 @@
-import { doc, serverTimestamp, setDoc } from "firebase/firestore";
+import { doc, serverTimestamp, runTransaction } from "firebase/firestore";
 import { db } from "../config/firebase";
 
 type CreateUserProfileData = {
@@ -26,19 +26,27 @@ export async function createUserProfile({
 }: CreateUserProfileData) {
   const userRef = doc(db, "users", uid);
 
-  await setDoc(userRef, {
-    uid,
-    fullName,
-    email,
-    role,
-    requestedRole,
-    profilePhoto: "",
-    enrolledCourses: [],
-    isActive,
-    onboardingSource,
-    ...(registrationLinkId ? { registrationLinkId } : {}),
-    ...(workspaceMode ? { workspaceMode } : {}),
-    createdAt: serverTimestamp(),
-    updatedAt: serverTimestamp(),
+  if (!["student", "tutor"].includes(role) || requestedRole !== role || !isActive) {
+    throw new Error("Invalid public registration role.");
+  }
+  await runTransaction(db, async tx => {
+    if ((await tx.get(userRef)).exists()) {
+      throw new Error("This account already has a profile. Sign in with its existing role.");
+    }
+    tx.set(userRef, {
+      uid,
+      fullName,
+      email,
+      role,
+      requestedRole,
+      profilePhoto: "",
+      enrolledCourses: [],
+      isActive,
+      onboardingSource,
+      ...(registrationLinkId ? { registrationLinkId } : {}),
+      ...(workspaceMode ? { workspaceMode } : {}),
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
   });
 }
