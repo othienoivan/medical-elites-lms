@@ -755,6 +755,8 @@ async function automaticallyDistributeMarketplaceRevenue(orderId: string): Promi
   const currency = financeCurrency(orderAmount?.currency);
   const items: Array<Record<string, unknown>> = Array.isArray(order.get("items")) ? order.get("items") as Array<Record<string, unknown>> : [];
 
+  // Rebuild the same totals on retries, including lines already posted.
+  const walletGross = new Map<string, number>();
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index];
     const productId = financeText(item.productId, 160);
@@ -776,7 +778,11 @@ async function automaticallyDistributeMarketplaceRevenue(orderId: string): Promi
     const institutionPercent = institutionId ? configuredInstitutionPercent : 0;
     const tutorPercent = institutionId ? configuredTutorPercent : configuredTutorPercent + configuredInstitutionPercent;
     if (Math.abs(platformPercent + tutorPercent + institutionPercent - 100) > 0.001) throw new Error("Commission rule must total 100%.");
-    const platformAmount = Math.round(amount * platformPercent / 100);
+    const before = walletGross.get(tutorId) ?? 0;
+    const platformAmount = allocation
+      ? splitFor(before + amount, platformPercent).platform - splitFor(before, platformPercent).platform
+      : Math.round(amount * platformPercent / 100);
+    if (allocation) walletGross.set(tutorId, before + amount);
     const tutorAmount = allocation?amount-platformAmount:Math.round(amount * tutorPercent / 100);
     const institutionAmount = amount - platformAmount - tutorAmount;
     const platformWalletId = `platform_medical-elites_${currency}`;
@@ -1237,7 +1243,8 @@ async function settlement(items:Array<{sellerId:string;price:{amount:number}}>) 
 export const sellerSettlementStatus=onCall({region:"us-central1"},async request=>{
   if(!request.auth) throw new HttpsError("unauthenticated","Sign in first.");
   const link=await db.collection("sellerSettlementAccounts").doc(request.auth.uid).get();
-  return {verified:link.get("status")==="verified" && link.get("sellerId")===request.auth.uid && /^RS_[a-zA-Z0-9_-]+$/.test(link.get("subaccountId")||"")};
+  const {name,commission}=await billingTier(request.auth.uid);
+  return {plan:name,commission,verified:link.get("status")==="verified" && link.get("sellerId")===request.auth.uid && /^RS_[a-zA-Z0-9_-]+$/.test(link.get("subaccountId")||"")};
 });
 
 function guestKey(value:string){

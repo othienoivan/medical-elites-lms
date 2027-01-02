@@ -4,11 +4,14 @@ import { functions } from "../../config/firebase";
 
 export function SellerSettlement(){
   const [status,setStatus]=useState("Checking settlement account…");
+  const [terms,setTerms]=useState<{plan:string;commission:number}>();
   useEffect(()=>{
-    void httpsCallable<unknown,{verified:boolean}>(functions,"sellerSettlementStatus")({}).then(r=>setStatus(r.data.verified?"Flutterwave split payments linked":"Wallet payouts active")).catch(()=>setStatus("Payout status unavailable"));
+    void httpsCallable<unknown,{verified:boolean;plan:string;commission:number}>(functions,"sellerSettlementStatus")({}).then(r=>{setTerms(r.data);setStatus(r.data.verified?"Flutterwave split payments linked":"Wallet payouts active")}).catch(()=>setStatus("Payout status unavailable"));
   },[]);
   return <section className="rounded-2xl border bg-white p-5">
     <h2 className="text-lg font-bold">{status}</h2>
+    {terms?.plan && <p className="mt-2 font-semibold">{terms.plan} · Your share {100-terms.commission}% · Platform {terms.commission}%</p>}
+    <p className="my-2 text-sm">Single-seller Flutterwave splits use the amount after processing fees. Mixed carts and wallet credits use the discounted sale price.</p>
     <p className="my-2 text-sm">Once finance verifies your collection subaccount, Flutterwave splits new sales and settles your share on its settlement schedule. Until then, earnings continue to your wallet.</p>
     <a href="https://app.flutterwave.com/signup?referrals=RV1669619" target="_blank" rel="noopener noreferrer" className="font-bold text-brand-link underline">Sign up for Flutterwave</a>
     <p className="mt-2 text-sm">Already registered? Contact platform finance to verify your settlement account. Never send your password, secret key or OTP.</p>

@@ -39,7 +39,7 @@ test('guest identity requires the verified billing address',()=>{
   assert.equal(policy.validClaim('buyer@example.com','other@example.com',true),false);
   assert.equal(policy.validClaim('buyer@example.com','buyer@example.com',false),false);
 });
-const names=['checkoutCartIds','createMarketplaceCartCheckout','financeText','safeFinanceId','resolveMarketplaceCoupon','reserveDiscount','cartCoupon','settlement','guestKey','releaseDiscount','fulfilCommerceOrder','validateMarketplaceCoupon','createCommerceCheckout','reconcileCommercePayment'];
+const names=['automaticallyDistributeMarketplaceRevenue','financePeriod','sellerSettlementStatus','checkoutCartIds','createMarketplaceCartCheckout','financeText','safeFinanceId','resolveMarketplaceCoupon','reserveDiscount','cartCoupon','settlement','guestKey','releaseDiscount','fulfilCommerceOrder','validateMarketplaceCoupon','createCommerceCheckout','reconcileCommercePayment'];
 const file=ts.createSourceFile('index.ts',source,ts.ScriptTarget.Latest,true);
 const slice=file.statements.filter(n=>names.includes(n.name?.text??n.declarationList?.declarations[0]?.name?.text)).map(n=>n.getText()).join('\n');
 function fixture(){
@@ -69,9 +69,9 @@ function fixture(){
     FieldValue:{serverTimestamp:()=>123,increment:inc=>({inc})},FLUTTERWAVE_SECRET_KEY:{value:()=>'fake'},
     fetch:async(_,options)=>{payments.push(JSON.parse(options.body));return{ok:true,json:async()=>({status:'success',data:{link:'https://checkout.flutterwave.com/fake'}})}},
     verifyFlutterwaveTransaction:async()=>({status:'successful',tx_ref:payments[0].tx_ref,currency:'UGX',amount:8000}),
-    automaticallyDistributeMarketplaceRevenue:async()=>{}};
+    };
   const api={};
-  new Function('exports',...Object.keys(env),js(slice+'\nexport {cartCoupon,settlement,reserveDiscount,fulfilCommerceOrder};'))(api,...Object.values(env));
+  new Function('exports',...Object.keys(env),js(slice+'\nexport {automaticallyDistributeMarketplaceRevenue,cartCoupon,settlement,reserveDiscount,fulfilCommerceOrder};'))(api,...Object.values(env));
   const guest={rawRequest:{ip:'test'},data:{code:' save ',couponCode:'SAVE',purpose:'marketplace',productId:'p',email:'guest@example.com',fullName:'Test',paymentMethod:'card'}};
   return {api,docs,payments,guest};
 }
@@ -223,4 +223,32 @@ test('guest carts reject invalid IDs, duplicate items and unpublished resources 
     await assert.rejects(api.createMarketplaceCartCheckout({...guest,data:{...guest.data,productIds,expectedTotal:100}}),{code:productIds[0]==='missing'?'failed-precondition':'invalid-argument'});
   }
   assert.equal(payments.length,0);
+});
+
+test('mixed carts conserve wallet shares across interleaved items and retries',async()=>{
+  for(const commission of [30,15,5]){
+    const {api,docs}=fixture();
+    const items=['a','direct','b','a','b','a','a'].map((sellerId,i)=>({
+      sellerId,productId:'item'+i,price:{amount:1003,currency:'UGX'}
+    }));
+    const order={purpose:'marketplace',status:'pending',amount:{currency:'UGX'},items,
+      allocations:['a','b','direct'].map(sellerId=>({sellerId,commission,direct:sellerId==='direct'}))};
+    docs.set('commerceOrders/test',order);
+    const post=()=>api.automaticallyDistributeMarketplaceRevenue('test');
+    await post();
+    assert.equal([...docs.keys()].some(k=>k.startsWith("wallets/")),false);
+    order.status='paid_unclaimed';
+    await post();
+    const posted=structuredClone(docs);
+    order.status='fulfilled';
+    posted.get('commerceOrders/test').status='fulfilled';
+    await post();
+    assert.deepEqual(docs,posted);
+    assert(!docs.has('wallets/tutor_direct_UGX'));
+    const a=policy.splitFor(4012,commission),b=policy.splitFor(2006,commission);
+    assert.equal(docs.get('wallets/tutor_a_UGX').availableBalance,a.seller);
+    assert.equal(docs.get('wallets/tutor_b_UGX').availableBalance,b.seller);
+    assert.equal(docs.get('wallets/platform_medical-elites_UGX').availableBalance,a.platform+b.platform);
+    assert.equal([...docs.keys()].filter(k=>k.startsWith('journals/')).length,6);
+  }
 });
