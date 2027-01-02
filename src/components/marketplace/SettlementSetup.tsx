@@ -1,3 +1,4 @@
+import {AirtelSettings} from "./AirtelSettings";
 import { useEffect,useState } from "react";
 import { httpsCallable } from "firebase/functions";
 import { functions } from "../../config/firebase";
@@ -15,6 +16,7 @@ export function SellerSettlement(){
     <p className="my-2 text-sm">Once finance verifies your collection subaccount, Flutterwave splits new sales and settles your share on its settlement schedule. Until then, earnings continue to your wallet.</p>
     <a href="https://app.flutterwave.com/signup?referrals=RV1669619" target="_blank" rel="noopener noreferrer" className="font-bold text-brand-link underline">Sign up for Flutterwave</a>
     <p className="mt-2 text-sm">Already registered? Contact platform finance to verify your settlement account. Never send your password, secret key or OTP.</p>
+    <AirtelSettings/>
   </section>;
 }
 
@@ -43,5 +45,6 @@ export function SettlementReview(){
     {preview&&<p>Tutor {preview.seller} · Payee {preview.business} · {preview.country} · {preview.id}. Verify ownership independently before linking. This redirects future earnings.</p>}
     <button className="rounded-xl bg-brand-primary p-3 text-white" disabled={!sellerId||!accountId||busy} onClick={()=>void submit()}>{preview?"I verified ownership. Link this payee":"Check with Flutterwave"}</button>
     <p role="status">{message}</p>
+    <AirtelSettings review/>
   </section>;
 }

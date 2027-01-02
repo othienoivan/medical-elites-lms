@@ -927,6 +927,14 @@ export const completeFinanceWithdrawal = onCall({ region: "us-central1", timeout
         throw new HttpsError("failed-precondition", "Reserved wallet funds are insufficient for this payout.");
       }
 
+      // A provider receipt can discharge only one withdrawal, even across concurrent reviews.
+      const receipt = db.collection("withdrawalReceipts").doc(
+        createHash("sha256").update(externalReference.trim().toUpperCase()).digest("hex")
+      );
+      if ((await transaction.get(receipt)).exists)
+        throw new HttpsError("already-exists", "Payment reference already used.");
+      transaction.create(receipt,{withdrawalId,createdAt:FieldValue.serverTimestamp()});
+
       const journalRef = db.collection("journals").doc();
       const period = financePeriod();
       const ownerId = String(withdrawal.get("ownerId") ?? wallet.get("ownerId") ?? "");
@@ -8472,4 +8480,59 @@ export const studentAiStatus=onCall({region:"us-central1"},async request=>{
   if(!request.auth)throw new HttpsError("unauthenticated","Sign in first.");
   const level=await billingTier(request.auth.uid,true);
   return {daily:level.ai,active:level.ai===50};
+});
+
+// Destination registration only. This callable cannot debit wallets or initiate transfers.
+export const airtelDestination = onCall({region:"us-central1"}, async request => {
+  if (!request.auth) throw new HttpsError("unauthenticated","Sign in first.");
+  const {uid, token} = request.auth;
+  const {action, sellerId, phone, revision, ownershipChecked} = request.data ?? {};
+  const review = action === "inspect" || action === "approve" || action === "reject";
+  if (!review && action !== "status" && action !== "submit")
+    throw new HttpsError("invalid-argument","Unknown destination action.");
+  if (review) await assertFinancePlatformAdmin(uid);
+  const tutor = review ? sellerId : uid;
+  if (typeof tutor !== "string" || !/^[\w-]{1,128}$/.test(tutor) || (review && tutor === uid))
+    throw new HttpsError("permission-denied","A separate tutor account is required.");
+  const profile = await financeProfile(tutor);
+  if (profile.get("role") !== "tutor") throw new HttpsError("permission-denied","Active tutors only.");
+  const write = action !== "status" && action !== "inspect";
+  if (write) {
+    if (token.email_verified !== true) throw new HttpsError("failed-precondition","Verify your email and sign in again.");
+    await consumeRateLimit(uid,{scope:"airtel_link",limit:12,windowSeconds:3600});
+  }
+  const number = typeof phone === "string" ? phone.trim().replace(/[ -]/g,"").replace(/^0/,"256").replace(/^\+/,"") : "";
+  if ((action === "submit" || action === "approve") && !/^2567\d{8}$/.test(number))
+    throw new HttpsError("invalid-argument","Enter a Ugandan mobile number starting with 07 or +2567.");
+  const ref = db.collection("airtelDestinations").doc(tutor);
+  return db.runTransaction(async tx => {
+    const current = await tx.get(ref);
+    const status = current.get("status") ?? "unlinked";
+    const masked = (value:string) => value ? "•••• "+value.slice(-4) : "";
+    if (!write) return {status,masked:masked(current.get("phone") || ""),revision:current.get("revision") ?? null};
+    const now = FieldValue.serverTimestamp();
+    let next:string;
+    if (action === "submit") {
+      if (status === "pending" && current.get("phone") === number)
+        return {status,masked:masked(number),revision:current.get("revision")};
+      if (!["unlinked","rejected"].includes(status))
+        throw new HttpsError("failed-precondition","Contact finance before changing this destination.");
+      next = "pending";
+      tx.set(ref,{phone:number,revision:randomUUID(),status:next,submittedAt:now});
+    } else {
+      if (status !== "pending" || !revision || current.get("revision") !== revision)
+        throw new HttpsError("failed-precondition","Refresh this request before reviewing.");
+      next = action === "approve" ? "verified" : "rejected";
+      if (next === "verified") {
+        if (ownershipChecked !== true || current.get("phone") !== number)
+          throw new HttpsError("failed-precondition","Confirm the Airtel network, owner and exact number independently.");
+        const owner = db.collection("airtelOwners").doc(createHash("sha256").update(number).digest("hex"));
+        if ((await tx.get(owner)).exists) throw new HttpsError("already-exists","Destination already linked.");
+        tx.create(owner,{tutor});
+      }
+      tx.update(ref,{status:next,reviewedAt:now,reviewer:uid,...(next==="rejected"?{phone:FieldValue.delete()}:{})});
+    }
+    tx.create(db.collection("financeEvents").doc(),{type:"airtel."+next,tutor,actor:uid,createdAt:now});
+    return {status:next,masked:next==="rejected"?"":masked(number),revision:null};
+  });
 });

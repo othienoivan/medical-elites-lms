@@ -39,7 +39,7 @@ test('guest identity requires the verified billing address',()=>{
   assert.equal(policy.validClaim('buyer@example.com','other@example.com',true),false);
   assert.equal(policy.validClaim('buyer@example.com','buyer@example.com',false),false);
 });
-const names=['automaticallyDistributeMarketplaceRevenue','financePeriod','sellerSettlementStatus','checkoutCartIds','createMarketplaceCartCheckout','financeText','safeFinanceId','resolveMarketplaceCoupon','reserveDiscount','cartCoupon','settlement','guestKey','releaseDiscount','fulfilCommerceOrder','validateMarketplaceCoupon','createCommerceCheckout','reconcileCommercePayment'];
+const names=['airtelDestination','completeFinanceWithdrawal','automaticallyDistributeMarketplaceRevenue','financePeriod','sellerSettlementStatus','checkoutCartIds','createMarketplaceCartCheckout','financeText','safeFinanceId','resolveMarketplaceCoupon','reserveDiscount','cartCoupon','settlement','guestKey','releaseDiscount','fulfilCommerceOrder','validateMarketplaceCoupon','createCommerceCheckout','reconcileCommercePayment'];
 const file=ts.createSourceFile('index.ts',source,ts.ScriptTarget.Latest,true);
 const slice=file.statements.filter(n=>names.includes(n.name?.text??n.declarationList?.declarations[0]?.name?.text)).map(n=>n.getText()).join('\n');
 function fixture(){
@@ -63,10 +63,11 @@ function fixture(){
   docs.set('marketplaceCoupons/SAVE',{code:'SAVE',sellerId:'tutor',status:'active',scope:'store',currency:'UGX',value:20,type:'percentage',usageLimit:1});
   const env={db,marketplaceMoney:s=>s.get("price"),financeAmount:Number,...policy,onCall:(_,fn)=>fn,HttpsError,createHash,randomUUID,financeCurrency:x=>x,
     resolveCommerceItem:async(_,id)=>({...item,amount:docs.get('marketplaceProducts/'+id)?.price?.amount??item.amount}),billingTier:async()=>tiers.TIERS.tutor_free,consumeRateLimit:async()=>{},
-    financeProfile:async()=>({get:()=>null}),syntheticFinanceProfile:()=>({get:()=>null}),
+    assertFinancePlatformAdmin:async uid=>{if(uid!=="finance")throw new HttpsError("permission-denied")},
+    financeProfile:async uid=>({get:k=>k==="role"&&["tutor","second"].includes(uid)?"tutor":null}),syntheticFinanceProfile:()=>({get:()=>null}),
     getAuth:()=>({getUserByEmail:async()=>null}),claimFinanceCommand:async()=>doc('commands/'+randomUUID()),
     safeCommerceReturnUrl:()=> 'https://example.test/student/purchases',
-    FieldValue:{serverTimestamp:()=>123,increment:inc=>({inc})},FLUTTERWAVE_SECRET_KEY:{value:()=>'fake'},
+    FieldValue:{serverTimestamp:()=>123,increment:inc=>({inc}),delete:()=>null},FLUTTERWAVE_SECRET_KEY:{value:()=>'fake'},
     fetch:async(_,options)=>{payments.push(JSON.parse(options.body));return{ok:true,json:async()=>({status:'success',data:{link:'https://checkout.flutterwave.com/fake'}})}},
     verifyFlutterwaveTransaction:async()=>({status:'successful',tx_ref:payments[0].tx_ref,currency:'UGX',amount:8000}),
     };
@@ -251,4 +252,42 @@ test('mixed carts conserve wallet shares across interleaved items and retries',a
     assert.equal(docs.get('wallets/platform_medical-elites_UGX').availableBalance,a.platform+b.platform);
     assert.equal([...docs.keys()].filter(k=>k.startsWith('journals/')).length,6);
   }
+});
+
+test('Airtel linking requires separate finance review, exact number and current revision',async()=>{
+  const {api,docs}=fixture();
+  const call=(uid,action,extra={},email_verified=true)=>api.airtelDestination({auth:{uid,token:{email_verified}},data:{action,...extra}});
+  const phone='0700000000';
+  await assert.rejects(call('tutor','submit',{phone},false),{code:'failed-precondition'});
+  await assert.rejects(call('buyer','submit',{phone}),{code:'permission-denied'});
+  await assert.rejects(call('tutor','submit',{phone:'invalid'}),{code:'invalid-argument'});
+  const pending=await call('tutor','submit',{phone});
+  assert.equal(pending.status,'pending');
+  assert(!JSON.stringify(pending).includes('256700000000'));
+  await call('tutor','submit',{phone:'+256 700 000 000'});
+  const view=await call('finance','inspect',{sellerId:'tutor'});
+  const approval={sellerId:'tutor',phone,ownershipChecked:true,revision:view.revision};
+  assert.equal([...docs.keys()].filter(k=>k.startsWith('financeEvents/')).length,1);
+  await assert.rejects(call('tutor','approve',approval),{code:'permission-denied'});
+  for(const override of [{phone:'0701000000'},{revision:'old'},{ownershipChecked:false}])
+    await assert.rejects(call('finance','approve',{...approval,...override}),{code:'failed-precondition'});
+  assert.equal((await call('finance','approve',approval)).status,'verified');
+  await assert.rejects(call('finance','approve',approval),{code:'failed-precondition'});
+  await call('second','submit',{phone});
+  const second=await call('second','status');
+  await assert.rejects(call('finance','approve',{...approval,sellerId:'second',revision:second.revision}),{code:'already-exists'});
+  await call('finance','reject',{sellerId:'second',revision:second.revision});
+  assert.equal((await call('second','status')).masked,'');
+  assert(![...docs.keys()].some(k=>k.startsWith('wallets/')));
+});
+
+test('one payment reference cannot settle two approved withdrawals',async()=>{
+  const {docs,api}=fixture();
+  docs.set('wallets/w',{frozenBalance:20000,ownerId:'tutor'});
+  for(const id of ['one','two'])docs.set('withdrawals/'+id,{walletId:'w',status:'approved',amount:{amount:10000,currency:'UGX'}});
+  const pay=(withdrawalId,externalReference)=>api.completeFinanceWithdrawal({auth:{uid:'finance'},data:{withdrawalId,externalReference}});
+  await pay('one','ABC-100');
+  await assert.rejects(pay('two',' abc-100 '),{code:'already-exists'});
+  assert.equal(docs.get('wallets/w').frozenBalance,10000);
+  assert.equal(docs.get('withdrawals/two').status,'approved');
 });
