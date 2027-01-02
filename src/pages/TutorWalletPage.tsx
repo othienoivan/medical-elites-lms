@@ -29,6 +29,7 @@ export default function TutorWalletPage() {
   const wallet = wallets.find((item) => item.currency === "UGX") ?? wallets[0] ?? null;
   const mobile = wallet?.currency==="UGX" && payoutMethod!=="bank_transfer";
   const [quote,setQuote]=useState<{transferFee:number;netPayout:number}>();
+  const minimum = wallet?.currency==="UGX" ? 10000 : 1;
   const availableBalance = wallet?.availableBalance ?? 0;
 
   const loadWallet = useCallback(async () => {
@@ -89,6 +90,10 @@ export default function TutorWalletPage() {
       setError("Enter a valid payout amount in UGX.");
       return;
     }
+    if (amount < minimum) {
+      setError("Minimum wallet debit is UGX 10,000 before fees.");
+      return;
+    }
     if (amount > availableBalance) {
       setError("The payout amount cannot exceed your available wallet balance.");
       return;
@@ -111,7 +116,7 @@ export default function TutorWalletPage() {
         walletId: wallet.id,
         amount,
         currency: wallet.currency,
-        payoutMethod,
+        payoutMethod: mobile ? "airtel" : payoutMethod,
         payoutDestination: payoutDestination.trim(),
         idempotencyKey: FinanceService.makeIdempotencyKey("tutor-payout"),
       });
@@ -212,6 +217,12 @@ export default function TutorWalletPage() {
             <h3 className="mt-4 text-xl font-bold">Request payout</h3>
             <p className="mt-2 text-sm text-slate-600">Available: <strong>{money(availableBalance, wallet.currency)}</strong></p>
 
+            {wallet.currency==="UGX" && <div className="mt-4 rounded-xl bg-slate-50 p-4 text-sm">
+              <p>Minimum withdrawal · UGX 10,000 before fees</p>
+              <p className="mt-1">Automatic payout threshold · UGX 50,000</p>
+              <p className="mt-1">Verified Airtel Money accounts qualify for review of the full available balance. Automatic transfers are off.</p>
+              {availableBalance<minimum && <p className="mt-2 font-semibold">{money(minimum-availableBalance)} more needed to withdraw.</p>}
+            </div>}
             {pendingPayout ? (
               <div className="mt-5 rounded-2xl bg-amber-50 p-4 text-amber-800">
                 You already have a payout request with status <strong>{pendingPayout.status}</strong>. Complete or resolve it before creating another request.
@@ -220,13 +231,13 @@ export default function TutorWalletPage() {
               <fieldset disabled={saving} className="mt-5 grid gap-4" onChange={()=>setQuote(undefined)}>
                 <label className="grid gap-2 text-sm font-semibold text-slate-700">
                   Wallet debit ({wallet.currency})
-                  <input className="input" type="number" min="1" max={availableBalance} value={amount || ""} onChange={(event) => setAmount(Number(event.target.value))} />
+                  <input className="input" type="number" min={minimum} max={availableBalance} value={amount || ""} onChange={(event) => setAmount(Number(event.target.value))} />
                 </label>
                 <label className="grid gap-2 text-sm font-semibold text-slate-700">
                   Payout method
                   <select className="input" value={payoutMethod} onChange={(event) => setPayoutMethod(event.target.value)}>
-                    <option value="mobile_money">Mobile Money</option>
-                    {wallet.currency==="UGX" && <option value="airtel">Verified Airtel Money</option>}
+                    <option value="mobile_money">{wallet.currency==="UGX"?"Verified Airtel Money":"Mobile Money"}</option>
+
                     <option value="bank_transfer">Bank transfer</option>
                   </select>
                 </label>
@@ -241,7 +252,7 @@ export default function TutorWalletPage() {
                     <p className="font-bold">You receive · {money(quote.netPayout)}</p>
                   </> : "The transfer fee comes out of your wallet debit. Review it before confirming."}
                 </div>}
-                <Button loading={saving} disabled={availableBalance <= 0} onClick={handleRequestPayout}>
+                <Button loading={saving} disabled={availableBalance < minimum || amount < minimum} onClick={handleRequestPayout}>
                   {mobile ? quote ? "Confirm payout request" : "Review transfer fee" : "Request Payout"}
                 </Button>
                 {availableBalance <= 0 && <p className="text-sm text-slate-500">A payout can be requested after revenue has been credited to your wallet.</p>}

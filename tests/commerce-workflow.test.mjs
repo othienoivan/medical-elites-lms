@@ -39,10 +39,10 @@ test('guest identity requires the verified billing address',()=>{
   assert.equal(policy.validClaim('buyer@example.com','other@example.com',true),false);
   assert.equal(policy.validClaim('buyer@example.com','buyer@example.com',false),false);
 });
-const names=['mobileWithdrawalQuote','quoteTutorWithdrawal','requestFinanceWithdrawal','reviewFinanceWithdrawal','airtelDestination','completeFinanceWithdrawal','automaticallyDistributeMarketplaceRevenue','financePeriod','sellerSettlementStatus','checkoutCartIds','createMarketplaceCartCheckout','financeText','safeFinanceId','resolveMarketplaceCoupon','reserveDiscount','cartCoupon','settlement','guestKey','releaseDiscount','fulfilCommerceOrder','validateMarketplaceCoupon','createCommerceCheckout','reconcileCommercePayment'];
+const names=['tutorMinimum','automaticThreshold','checkTutorMinimum','assertActiveFinanceProfile','queueTutorPayout','mobileWithdrawalQuote','quoteTutorWithdrawal','requestFinanceWithdrawal','reviewFinanceWithdrawal','airtelDestination','completeFinanceWithdrawal','automaticallyDistributeMarketplaceRevenue','financePeriod','sellerSettlementStatus','checkoutCartIds','createMarketplaceCartCheckout','financeText','safeFinanceId','resolveMarketplaceCoupon','reserveDiscount','cartCoupon','settlement','guestKey','releaseDiscount','fulfilCommerceOrder','validateMarketplaceCoupon','createCommerceCheckout','reconcileCommercePayment'];
 const file=ts.createSourceFile('index.ts',source,ts.ScriptTarget.Latest,true);
 const slice=file.statements.filter(n=>names.includes(n.name?.text??n.declarationList?.declarations[0]?.name?.text)).map(n=>n.getText()).join('\n');
-function fixture(quote){
+function fixture(quote,project='medical-elites-lms-staging'){
   const docs=new Map(),payments=[];
   function doc(path){
     const value=docs.get(path);
@@ -61,7 +61,7 @@ function fixture(quote){
     where:(k,_,v)=>({get:async()=>({docs:[...docs.keys()].filter(p=>p.startsWith(c+'/')&&docs.get(p)[k]===v).map(doc)})})}),runTransaction:fn=>fn(tx)};
   const item={productId:'p',tutorId:'tutor',amount:10000,currency:'UGX',title:'Book'};
   docs.set('marketplaceCoupons/SAVE',{code:'SAVE',sellerId:'tutor',status:'active',scope:'store',currency:'UGX',value:20,type:'percentage',usageLimit:1});
-  const env={db,marketplaceMoney:s=>s.get("price"),financeAmount:Number,...policy,onCall:(_,fn)=>fn,HttpsError,createHash,randomUUID,financeCurrency:x=>x,
+  const env={process:{env:{GCLOUD_PROJECT:project}},db,marketplaceMoney:s=>s.get("price"),financeAmount:Number,...policy,onCall:(_,fn)=>fn,HttpsError,createHash,randomUUID,financeCurrency:x=>x,
     resolveCommerceItem:async(_,id)=>({...item,amount:docs.get('marketplaceProducts/'+id)?.price?.amount??item.amount}),billingTier:async()=>tiers.TIERS.tutor_free,consumeRateLimit:async()=>{},
     assertFinancePlatformAdmin:async uid=>{if(uid!=="finance")throw new HttpsError("permission-denied")},
     financeProfile:async uid=>({get:k=>k==="role"&&["tutor","second"].includes(uid)?"tutor":null}),syntheticFinanceProfile:()=>({get:()=>null}),
@@ -72,7 +72,7 @@ function fixture(quote){
     verifyFlutterwaveTransaction:async()=>({status:'successful',tx_ref:payments[0].tx_ref,currency:'UGX',amount:8000}),
     };
   const api={};
-  new Function('exports',...Object.keys(env),js(slice+'\nexport {automaticallyDistributeMarketplaceRevenue,cartCoupon,settlement,reserveDiscount,fulfilCommerceOrder};'))(api,...Object.values(env));
+  new Function('exports',...Object.keys(env),js(slice+'\nexport {queueTutorPayout,automaticallyDistributeMarketplaceRevenue,cartCoupon,settlement,reserveDiscount,fulfilCommerceOrder};'))(api,...Object.values(env));
   const guest={rawRequest:{ip:'test'},data:{code:' save ',couponCode:'SAVE',purpose:'marketplace',productId:'p',email:'guest@example.com',fullName:'Test',paymentMethod:'card'}};
   return {api,docs,payments,guest};
 }
@@ -298,6 +298,7 @@ function withdrawalFixture(){
   const wallet={ownerId:'tutor',ownerType:'tutor',status:'active',currency:'UGX',availableBalance:60000,frozenBalance:0};
   docs.set('wallets/w',wallet);
   docs.set('airtelDestinations/tutor',{status:'verified',phone:'256700000000'});
+  docs.set('airtelOwners/'+createHash('sha256').update('256700000000').digest('hex'),{tutor:'tutor'});
   const request=(terms)=>api.requestFinanceWithdrawal({auth:{uid:'tutor'},data:{
     amount:50000,walletId:'w',currency:'UGX',payoutMethod:'airtel',payoutDestination:'0700000000',...terms}});
   const preview=amount=>api.quoteTutorWithdrawal({auth:{uid:'tutor'},data:{amount}});
@@ -345,4 +346,57 @@ test('unexpected provider responses fail closed and fee bands are checked agains
   await assert.rejects(preview(()=>[{fee_type:'percentage',currency:'UGX',fee:1.2}]),{code:'unavailable'});
   assert.equal(result.transferFee,Math.ceil(result.netPayout*0.012));
   assert.equal(result.netPayout+result.transferFee,150000);
+});
+
+test('UGX tutor minimum applies before fees and cannot be bypassed by skipping preview',async()=>{
+  const {preview,request,wallet}=withdrawalFixture();
+  await assert.rejects(preview(9999),{code:'failed-precondition'});
+  for(const payoutMethod of ['airtel','mobile_money','bank_transfer'])
+    await assert.rejects(request({amount:9999,payoutMethod,transferFee:1000,netPayout:8999}),{code:'failed-precondition'});
+  const terms=await preview(10000);
+  assert.equal(terms.netPayout,9000);
+  await request({amount:10000,...terms});
+  assert.equal(wallet.frozenBalance,10000);
+  await assert.rejects(request({amount:10000,...terms}),{code:'failed-precondition'});
+});
+
+function autoFixture(balance,project){
+  const f=fixture(()=>[{currency:'UGX',fee_type:'value',fee:1000}],project);
+  const phone='256700000000';
+  const wallet={ownerId:'tutor',ownerType:'tutor',currency:'UGX',status:'active',availableBalance:balance,lifetimeCredits:balance,frozenBalance:0};
+  f.docs.set('wallets/tutor_tutor_UGX',wallet);
+  f.docs.set('users/tutor',{role:'tutor'});
+  f.docs.set('airtelDestinations/tutor',{status:'verified',phone,revision:'v1'});
+  f.docs.set('airtelOwners/'+createHash('sha256').update(phone).digest('hex'),{tutor:'tutor'});
+  return {...f,wallet,queue:()=>f.api.queueTutorPayout('tutor_tutor_UGX')};
+}
+test('threshold queues full tutor balance only once, including after rejection and replay',async()=>{
+  for(const amount of [50000,60000]){
+    const {docs,wallet,api,queue}=autoFixture(amount);
+    await queue();await queue();
+    const records=[...docs].filter(([k])=>k.startsWith('withdrawals/'));
+    assert.equal(records.length,1);
+    const [[path,request]]=records;
+    assert.equal(request.netPayout,amount-1000);
+    assert.equal(request.status,'requested');
+    assert.equal(wallet.frozenBalance,amount);
+    assert.equal(wallet.availableBalance,0);
+    await api.reviewFinanceWithdrawal({auth:{uid:'finance'},data:{withdrawalId:path.split('/')[1],decision:'reject'}});
+    await queue();
+    assert.equal(wallet.availableBalance,amount);
+    assert.equal(wallet.frozenBalance,0);
+  }
+});
+test('below threshold, unverified, frozen, wrong ownership and live wallets retain earnings',async()=>{
+  for(const f of [autoFixture(49999),autoFixture(50000,'medical-elites-lms'),...['pending','frozen','owner'].map(mode=>{
+    const f=autoFixture(50000);
+    if(mode==='pending')f.docs.get('airtelDestinations/tutor').status='pending';
+    if(mode==='frozen')f.wallet.frozenBalance=10000;
+    if(mode==='owner')f.docs.get([...f.docs.keys()].find(k=>k.startsWith('airtelOwners/'))).tutor='other';
+    return f;
+  })]){
+    const prior=structuredClone(f.docs);
+    await f.queue();
+    assert.deepEqual(f.docs,prior);
+  }
 });

@@ -883,13 +883,79 @@ async function mobileWithdrawalQuote(gross:number) {
   throw new HttpsError("failed-precondition","This amount crosses a fee band. Choose another amount.");
 }
 
+const tutorMinimum = 10_000;
+const automaticThreshold = 50_000;
+function checkTutorMinimum(amount:number) {
+  if(amount<tutorMinimum) throw new HttpsError("failed-precondition","Minimum wallet debit is UGX 10,000 before fees.");
+}
+
+// Staging reservations exercise the existing review and rejection flow. No transfer API is called.
+async function queueTutorPayout(walletId:string) {
+  if(process.env.GCLOUD_PROJECT!=="medical-elites-lms-staging") return;
+  const ref=db.collection("wallets").doc(walletId);
+  const snapshot=await ref.get();
+  const gross=snapshot.get("availableBalance");
+  const uid=snapshot.get("ownerId");
+  if(!Number.isSafeInteger(gross) || gross<automaticThreshold || typeof uid!=="string" || !uid || uid.includes("/") ||
+     walletId!==safeFinanceId(`tutor_${uid}_UGX`) || snapshot.get("ownerType")!=="tutor" ||
+     snapshot.get("status")!=="active" || snapshot.get("currency")!=="UGX" || (snapshot.get("frozenBalance")??0)!==0) return;
+  const destination=db.collection("airtelDestinations").doc(uid);
+  const link=await destination.get();
+  if(link.get("status")!=="verified" || !/^2567\d{8}$/.test(link.get("phone")??"")) return;
+  const phone=link.get("phone");
+  const hash=(value:string)=>createHash("sha256").update(value).digest("hex");
+  const owner=db.collection("airtelOwners").doc(hash(phone));
+  const user=db.collection("users").doc(uid);
+  const credits=snapshot.get("lifetimeCredits")??0;
+  const payout=db.collection("withdrawals").doc("auto_"+hash(JSON.stringify([walletId,credits,link.get("revision")])));
+  if((await payout.get()).exists) return;
+  const terms=await mobileWithdrawalQuote(gross);
+  await db.runTransaction(async tx=>{
+    const [wallet,current,registered,profile,previous]=await Promise.all([
+      tx.get(ref),tx.get(destination),tx.get(owner),tx.get(user),tx.get(payout)
+    ]);
+    if(previous.exists || !profile.exists || profile.get("role")!=="tutor" ||
+       wallet.get("availableBalance")!==gross || (wallet.get("frozenBalance")??0)!==0 ||
+       (wallet.get("lifetimeCredits")??0)!==credits || wallet.get("ownerId")!==uid ||
+       wallet.get("ownerType")!=="tutor" || wallet.get("currency")!=="UGX" || wallet.get("status")!=="active" ||
+       current.get("status")!=="verified" || current.get("phone")!==phone ||
+       current.get("revision")!==link.get("revision") || registered.get("tutor")!==uid) return;
+    assertActiveFinanceProfile(profile as unknown as FinanceProfile);
+    const now=FieldValue.serverTimestamp();
+    tx.update(ref,{availableBalance:0,frozenBalance:gross,updatedAt:now});
+    tx.create(payout,{...terms,feePayer:"tutor",walletId,ownerId:uid,amount:{amount:gross,currency:"UGX"},
+      status:"requested",payoutMethod:"airtel",payoutDestinationMasked:"***"+phone.slice(-4),
+      requestedBy:"system",automatic:true,requestedAt:now,createdAt:now,updatedAt:now});
+  });
+}
+
+export const queueTutorWalletCredit=onDocumentWritten(
+  {document:"wallets/{walletId}",region:"us-central1",secrets:[FLUTTERWAVE_SECRET_KEY]},
+  async event=>{
+    const before=event.data?.before, after=event.data?.after;
+    if(!after?.exists || after.get("ownerType")!=="tutor" || after.get("availableBalance")<automaticThreshold) return;
+    const credited=(after.get("lifetimeCredits")??0)>(before?.get("lifetimeCredits")??0);
+    const completed=(after.get("lifetimeDebits")??0)>(before?.get("lifetimeDebits")??0);
+    if(credited || completed || !before?.exists) await queueTutorPayout(event.params.walletId);
+  }
+);
+export const queueVerifiedAirtelWallet=onDocumentWritten(
+  {document:"airtelDestinations/{uid}",region:"us-central1",secrets:[FLUTTERWAVE_SECRET_KEY]},
+  async event=>{
+    if(event.data?.after.get("status")==="verified" && event.data.before.get("status")!=="verified")
+      await queueTutorPayout(safeFinanceId(`tutor_${event.params.uid}_UGX`));
+  }
+);
+
 export const quoteTutorWithdrawal = onCall({region:"us-central1",secrets:[FLUTTERWAVE_SECRET_KEY]},async request=>{
   if(!request.auth) throw new HttpsError("unauthenticated","Sign in first.");
   const uid=request.auth.uid;
   const profile=await financeProfile(uid);
   if(profile.get("role")!=="tutor") throw new HttpsError("permission-denied","Tutor account required.");
   await consumeRateLimit(uid,{scope:"withdrawal_fee",limit:30,windowSeconds:3600});
-  return mobileWithdrawalQuote(financeAmount(request.data?.amount));
+  const gross=financeAmount(request.data?.amount);
+  checkTutorMinimum(gross);
+  return mobileWithdrawalQuote(gross);
 });
 
 export const requestFinanceWithdrawal = onCall({ secrets:[FLUTTERWAVE_SECRET_KEY], region: "us-central1", timeoutSeconds: 60 }, async (request) => {
@@ -902,6 +968,7 @@ export const requestFinanceWithdrawal = onCall({ secrets:[FLUTTERWAVE_SECRET_KEY
   if (!wallet.exists || (!isPlatformFinance && wallet.get("ownerId") !== request.auth.uid)) throw new HttpsError("permission-denied", "You cannot withdraw from this wallet.");
   if (wallet.get("currency") !== currency || wallet.get("status") !== "active") throw new HttpsError("failed-precondition", "Wallet is unavailable for this withdrawal.");
   const tutorWallet=wallet.get("ownerType")==="tutor";
+  if(tutorWallet && currency==="UGX") checkTutorMinimum(amount);
   if(tutorWallet && !["mobile_money","airtel","bank_transfer"].includes(payoutMethod))
     throw new HttpsError("invalid-argument","Select a supported withdrawal method.");
   const mobile=tutorWallet && currency==="UGX" && ["mobile_money","airtel"].includes(payoutMethod);
@@ -921,10 +988,13 @@ export const requestFinanceWithdrawal = onCall({ secrets:[FLUTTERWAVE_SECRET_KEY
     if(fresh.get("ownerId")!==wallet.get("ownerId") || fresh.get("ownerType")!==wallet.get("ownerType") ||
        fresh.get("status")!=="active" || fresh.get("currency")!==currency)
       throw new HttpsError("failed-precondition","The wallet changed. Refresh and try again.");
-    if(payoutMethod==="airtel"){
+    if(tutorWallet && currency==="UGX" && frozen!==0)
+      throw new HttpsError("failed-precondition","Resolve the pending withdrawal before requesting another.");
+    if(mobile){
       const destination=await transaction.get(db.collection("airtelDestinations").doc(request.auth!.uid));
       const number=payoutDestination.replace(/[ -]/g,"").replace(/^0/,"256").replace(/^\+/,"");
-      if(destination.get("status")!=="verified" || destination.get("phone")!==number)
+      if(destination.get("status")!=="verified" || destination.get("phone")!==number ||
+         (await transaction.get(db.collection("airtelOwners").doc(createHash("sha256").update(number).digest("hex")))).get("tutor")!==request.auth!.uid)
         throw new HttpsError("failed-precondition","Use your verified Airtel Money number.");
     }
     if (available < amount) throw new HttpsError("failed-precondition", "Insufficient available balance.");

@@ -32,7 +32,7 @@ export function AirtelSettings({review=false}:{review?:boolean}){
   const entry=review?record?.status==="pending":record && ["unlinked","rejected"].includes(record.status);
   return <fieldset disabled={busy} className="my-5 grid gap-3 rounded-2xl border bg-white p-5">
     <legend className="px-2 text-lg font-bold">Airtel Money Uganda</legend>
-    <p className="text-sm">Automatic transfers are off. Linking a number leaves your current payout arrangements unchanged.</p>
+    <p className="text-sm">Automatic transfers are off. Verification allows balances of UGX 50,000 or more to enter payout review. Transfer fees come from your balance.</p>
     {review && <>
       <label>Tutor UID<input className="input w-full" value={seller} onChange={e=>{setSeller(e.target.value);setRecord(undefined);setPhone("");setError("")}}/></label>
       <button type="button" className={button} disabled={!seller.trim()} onClick={()=>void submit("inspect")}>Find payment request</button>
