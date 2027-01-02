@@ -925,7 +925,8 @@ async function queueTutorPayout(walletId:string) {
     tx.update(ref,{availableBalance:0,frozenBalance:gross,updatedAt:now});
     tx.create(payout,{...terms,feePayer:"tutor",walletId,ownerId:uid,amount:{amount:gross,currency:"UGX"},
       status:"requested",payoutMethod:"airtel",payoutDestinationMasked:"***"+phone.slice(-4),
-      requestedBy:"system",automatic:true,requestedAt:now,createdAt:now,updatedAt:now});
+      requestedBy:"system",automatic:true,
+      ...(phone===sandboxPhone?{sandboxRevision:link.get("revision")??null}:{}),requestedAt:now,createdAt:now,updatedAt:now});
   });
 }
 
@@ -1050,78 +1051,8 @@ export const completeFinanceWithdrawal = onCall({ region: "us-central1", timeout
         throw new HttpsError("failed-precondition", "Withdrawal must be approved before it can be marked paid.");
       }
 
-      const walletRef = db.collection("wallets").doc(String(withdrawal.get("walletId") ?? ""));
-      const wallet = await transaction.get(walletRef);
-      if (!wallet.exists) throw new HttpsError("not-found", "Wallet was not found.");
-
-      const amount = Number(withdrawal.get("amount.amount") ?? 0);
-      const currency = String(withdrawal.get("amount.currency") ?? wallet.get("currency") ?? "UGX");
-      const frozen = Number(wallet.get("frozenBalance") ?? 0);
-      const lifetimeDebits = Number(wallet.get("lifetimeDebits") ?? 0);
-      if (!Number.isSafeInteger(amount) || amount <= 0 || frozen < amount) {
-        throw new HttpsError("failed-precondition", "Reserved wallet funds are insufficient for this payout.");
-      }
-
-      // A provider receipt can discharge only one withdrawal, even across concurrent reviews.
-      const receipt = db.collection("withdrawalReceipts").doc(
-        createHash("sha256").update(externalReference.trim().toUpperCase()).digest("hex")
-      );
-      if ((await transaction.get(receipt)).exists)
-        throw new HttpsError("already-exists", "Payment reference already used.");
-      transaction.create(receipt,{withdrawalId,createdAt:FieldValue.serverTimestamp()});
-
-      const journalRef = db.collection("journals").doc();
-      const period = financePeriod();
-      const ownerId = String(withdrawal.get("ownerId") ?? wallet.get("ownerId") ?? "");
-      const fee=withdrawal.get("transferFee") ?? 0;
-      const net=withdrawal.get("netPayout") ?? amount;
-      if(!Number.isSafeInteger(fee) || fee<0 || !Number.isSafeInteger(net) || net<=0 || net+fee!==amount)
-        throw new HttpsError("failed-precondition","Withdrawal totals do not reconcile.");
-      const lines = [
-        { accountId: `wallet_liability_${walletRef.id}`, walletId: walletRef.id, ownerId, direction: "debit", amount, memo: `Payout ${externalReference}` },
-        { accountId: "platform_cash_clearing", direction: "credit", amount:net, memo: `Payout ${externalReference}` },
-        ...(fee?[{accountId:"platform_cash_clearing",direction:"credit",amount:fee,memo:"Tutor-paid transfer fee"}]:[]),
-      ];
-
-      transaction.update(walletRef, {
-        frozenBalance: frozen - amount,
-        lifetimeDebits: lifetimeDebits + amount,
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-      transaction.update(withdrawalRef, {
-        status: "paid",
-        externalReference,
-        paidAt: FieldValue.serverTimestamp(),
-        paidBy: request.auth!.uid,
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-      transaction.create(journalRef, {
-        reference: `payout:${withdrawalId}`,
-        idempotencyKey: financeText(data.idempotencyKey, 140),
-        eventType: "withdrawal.paid",
-        currency,
-        accountingPeriod: period,
-        lines,
-        status: "posted",
-        createdBy: request.auth!.uid,
-        createdAt: FieldValue.serverTimestamp(),
-      });
-      lines.forEach((line) => transaction.create(db.collection("ledgerEntries").doc(), {
-        ...line,
-        journalId: journalRef.id,
-        reference: `payout:${withdrawalId}`,
-        currency,
-        accountingPeriod: period,
-        createdAt: FieldValue.serverTimestamp(),
-      }));
-      transaction.create(db.collection("platformAuditLogs").doc(), {
-        action: "finance.withdrawal.paid",
-        actorUserId: request.auth!.uid,
-        targetType: "withdrawal",
-        targetId: withdrawalId,
-        metadata: { walletId: walletRef.id, amount, currency, externalReference },
-        createdAt: FieldValue.serverTimestamp(),
-      });
+      if(withdrawal.get("sandboxReference")) throw new HttpsError("failed-precondition","Awaiting provider verification.");
+      const journalRef=await postWithdrawal(transaction,withdrawalRef,withdrawal,externalReference,request.auth!.uid,financeText(data.idempotencyKey,140));
       transaction.update(command, {
         status: "completed",
         withdrawalId,
@@ -8675,4 +8606,206 @@ export const airtelDestination = onCall({region:"us-central1"}, async request =>
     tx.create(db.collection("financeEvents").doc(),{type:"airtel."+next,tutor,actor:uid,createdAt:now});
     return {status:next,masked:next==="rejected"?"":masked(number),revision:null};
   });
+});
+
+
+async function postWithdrawal(transaction:FirebaseFirestore.Transaction, withdrawalRef:FirebaseFirestore.DocumentReference,
+    withdrawal:FirebaseFirestore.DocumentSnapshot, externalReference:string, actor:string, key:string){
+  const withdrawalId=withdrawalRef.id;
+  const walletRef = db.collection("wallets").doc(String(withdrawal.get("walletId") ?? ""));
+  const wallet = await transaction.get(walletRef);
+  if (!wallet.exists) throw new HttpsError("not-found", "Wallet was not found.");
+
+  if(wallet.get("ownerId")!==withdrawal.get("ownerId") || wallet.get("currency")!==withdrawal.get("amount.currency"))
+    throw new HttpsError("failed-precondition","Wallet ownership or currency changed.");
+  const amount = Number(withdrawal.get("amount.amount") ?? 0);
+  const currency = String(withdrawal.get("amount.currency") ?? wallet.get("currency") ?? "UGX");
+  const frozen = Number(wallet.get("frozenBalance") ?? 0);
+  const lifetimeDebits = Number(wallet.get("lifetimeDebits") ?? 0);
+  if (!Number.isSafeInteger(amount) || amount <= 0 || frozen < amount) {
+    throw new HttpsError("failed-precondition", "Reserved wallet funds are insufficient for this payout.");
+  }
+
+  // A provider receipt can discharge only one withdrawal, even across concurrent reviews.
+  const receipt = db.collection("withdrawalReceipts").doc(
+    createHash("sha256").update(externalReference.trim().toUpperCase()).digest("hex")
+  );
+  if ((await transaction.get(receipt)).exists)
+    throw new HttpsError("already-exists", "Payment reference already used.");
+  transaction.create(receipt,{withdrawalId,createdAt:FieldValue.serverTimestamp()});
+
+  const journalRef = db.collection("journals").doc();
+  const period = financePeriod();
+  const ownerId = String(withdrawal.get("ownerId") ?? wallet.get("ownerId") ?? "");
+  const fee=withdrawal.get("transferFee") ?? 0;
+  const net=withdrawal.get("netPayout") ?? amount;
+  if(!Number.isSafeInteger(fee) || fee<0 || !Number.isSafeInteger(net) || net<=0 || net+fee!==amount)
+    throw new HttpsError("failed-precondition","Withdrawal totals do not reconcile.");
+  const lines = [
+    { accountId: `wallet_liability_${walletRef.id}`, walletId: walletRef.id, ownerId, direction: "debit", amount, memo: `Payout ${externalReference}` },
+    { accountId: "platform_cash_clearing", direction: "credit", amount:net, memo: `Payout ${externalReference}` },
+    ...(fee?[{accountId:"platform_cash_clearing",direction:"credit",amount:fee,memo:"Tutor-paid transfer fee"}]:[]),
+  ];
+
+  transaction.update(walletRef, {
+    frozenBalance: frozen - amount,
+    lifetimeDebits: lifetimeDebits + amount,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  transaction.update(withdrawalRef, {
+    status: "paid",
+    ...(withdrawal.get("sandboxReference")?{checkPayoutAt:FieldValue.delete()}:{}),
+    externalReference,
+    paidAt: FieldValue.serverTimestamp(),
+    paidBy: actor,
+    updatedAt: FieldValue.serverTimestamp(),
+  });
+  transaction.create(journalRef, {
+    reference: `payout:${withdrawalId}`,
+    idempotencyKey: key,
+    eventType: "withdrawal.paid",
+    currency,
+    accountingPeriod: period,
+    lines,
+    status: "posted",
+    createdBy: actor,
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  lines.forEach((line) => transaction.create(db.collection("ledgerEntries").doc(), {
+    ...line,
+    journalId: journalRef.id,
+    reference: `payout:${withdrawalId}`,
+    currency,
+    accountingPeriod: period,
+    createdAt: FieldValue.serverTimestamp(),
+  }));
+  transaction.create(db.collection("platformAuditLogs").doc(), {
+    action: "finance.withdrawal.paid",
+    actorUserId: actor,
+    targetType: "withdrawal",
+    targetId: withdrawalId,
+    metadata: { walletId: walletRef.id, amount, currency, externalReference },
+    createdAt: FieldValue.serverTimestamp(),
+  });
+  return journalRef;
+}
+
+// The sandbox worker is deliberately unable to send to a real tutor destination.
+const sandboxPhone="256700000000";
+function sandboxEnabled(){
+  return process.env.GCLOUD_PROJECT==="medical-elites-lms-staging" &&
+    FLUTTERWAVE_SECRET_KEY.value().startsWith("FLWSECK_TEST-");
+}
+async function sandboxApi(path:string,body?:Record<string,unknown>){
+  if(!sandboxEnabled()) throw Error("Test transfers disabled");
+  const response=await fetch("https://api.flutterwave.com/v3/transfers"+path,{
+    method:body?"POST":"GET",redirect:"error",signal:AbortSignal.timeout(10000),
+    headers:{Authorization:"Bearer "+FLUTTERWAVE_SECRET_KEY.value(),"Content-Type":"application/json"},
+    ...(body?{body:JSON.stringify(body)}:{})
+  });
+  if(!response.ok) throw Error("Transfer request unresolved");
+  const result=await response.json();
+  if(result?.status!=="success") throw Error("Transfer response unresolved");
+  return result.data;
+}
+
+function payoutNotice(tx:FirebaseFirestore.Transaction,id:string,uid:string,state:string,body:string){
+  tx.create(db.collection("notifications").doc("payout_"+id+"_"+state),{
+    userUid:uid,createdByUid:"system",title:"Airtel test payout · "+state,body,
+    type:"finance",priority:"normal",link:"/tutor/finance",isRead:false,isPinned:false,isArchived:false,createdAt:FieldValue.serverTimestamp()
+  });
+}
+
+async function startSandboxPayout(id:string){
+  if(!sandboxEnabled()) return;
+  const ref=db.collection("withdrawals").doc(id);
+  const reference="ME-TEST-"+createHash("sha256").update(id).digest("hex").slice(0,24);
+  const amount=await db.runTransaction(async tx=>{
+    const row=await tx.get(ref);
+    if(row.get("status")!=="requested" || row.get("automatic")!==true || !row.get("sandboxRevision") ||
+       row.get("payoutMethod")!=="airtel" || row.get("amount.currency")!=="UGX" || row.get("sandboxReference")) return;
+    const uid=row.get("ownerId"),gross=row.get("amount.amount"),net=row.get("netPayout"),fee=row.get("transferFee");
+    const [wallet,link,owner,profile]=await Promise.all([
+      tx.get(db.collection("wallets").doc(row.get("walletId"))),
+      tx.get(db.collection("airtelDestinations").doc(uid)),
+      tx.get(db.collection("airtelOwners").doc(createHash("sha256").update(sandboxPhone).digest("hex"))),
+      tx.get(db.collection("users").doc(uid))
+    ]);
+    if(!Number.isSafeInteger(net)||net<=0||!Number.isSafeInteger(fee)||fee<0||gross!==net+fee||gross<automaticThreshold||
+       wallet.get("ownerId")!==uid||wallet.get("ownerType")!=="tutor"||wallet.get("currency")!=="UGX"||
+       wallet.get("status")!=="active"||wallet.get("frozenBalance")!==gross||profile.get("role")!=="tutor"||
+       link.get("revision")!==row.get("sandboxRevision")||link.get("phone")!==sandboxPhone||
+       link.get("status")!=="verified"||owner.get("tutor")!==uid) return;
+    assertActiveFinanceProfile(profile as unknown as FinanceProfile);
+    tx.update(ref,{status:"processing",sandboxReference:reference,checkPayoutAt:new Date(Date.now()+120000),updatedAt:FieldValue.serverTimestamp()});
+    payoutNotice(tx,id,uid,"processing","UGX "+net+" pending verification. Test fee UGX "+fee+". No real money will move.");
+    return net;
+  });
+  if(!amount) return;
+  // Reserve the reference before the only POST. An ambiguous result is reconciled by GET only.
+  try{
+    const result=await sandboxApi("",{reference,amount,currency:"UGX",debit_currency:"UGX",
+      account_bank:"AIRTEL",account_number:sandboxPhone,beneficiary_name:"Sandbox Tutor",narration:"Medical Elites sandbox"});
+    if(result?.reference===reference && /^\d+$/.test(String(result.id))) await ref.update({sandboxTransferId:String(result.id)});
+  }catch{console.warn("Sandbox transfer awaiting reference lookup");}
+  await checkSandboxPayout(id);
+}
+
+async function checkSandboxPayout(id:string){
+  if(!sandboxEnabled()) return;
+  const ref=db.collection("withdrawals").doc(id);
+  const row=await ref.get(),reference=row.get("sandboxReference");
+  if(!reference||row.get("status")!=="processing"||row.get("needsReview")) return;
+  let result:{status:string;fee?:number|string}|undefined;
+  try{
+    let providerId=row.get("sandboxTransferId");
+    if(!providerId){
+      const list=await sandboxApi("?reference="+encodeURIComponent(reference));
+      const matches=list.filter((item:{reference:string})=>item.reference===reference);
+      if(matches.length===1) providerId=matches[0].id;
+    }
+    if(/^\d+$/.test(String(providerId))){
+      const data=await sandboxApi("/"+providerId);
+      if(String(data?.id)===String(providerId) && data.reference===reference && data.currency==="UGX" &&
+        data.bank_code==="AIRTEL" && String(data.account_number)===sandboxPhone &&
+        Number(data.amount)===row.get("netPayout")) result=data;
+    }
+  }catch{console.warn("Sandbox payout verification pending");}
+  await db.runTransaction(async tx=>{
+    const fresh=await tx.get(ref);
+    if(fresh.get("status")!=="processing"||fresh.get("needsReview")||fresh.get("sandboxReference")!==reference||
+       fresh.get("netPayout")!==row.get("netPayout")) return;
+    const uid=fresh.get("ownerId"),gross=fresh.get("amount.amount");
+    if(result?.status==="SUCCESSFUL" && result.fee!=null && Number(result.fee)===fresh.get("transferFee")){
+      await postWithdrawal(tx,ref,fresh,reference,"system",reference);
+      payoutNotice(tx,id,uid,"paid","Flutterwave confirmed the simulated payout of UGX "+fresh.get("netPayout")+".");
+    }else if(result?.status==="FAILED"){
+      const wallet=db.collection("wallets").doc(fresh.get("walletId"));
+      const current=await tx.get(wallet);
+      if(current.get("ownerId")!==uid||current.get("currency")!=="UGX"||current.get("frozenBalance")!==gross||
+        !Number.isSafeInteger(gross)||gross<=0) throw Error("Reservation mismatch");
+      tx.update(wallet,{frozenBalance:0,availableBalance:FieldValue.increment(gross),updatedAt:FieldValue.serverTimestamp()});
+      tx.update(ref,{status:"failed",checkPayoutAt:FieldValue.delete(),updatedAt:FieldValue.serverTimestamp()});
+      payoutNotice(tx,id,uid,"failed","The test transfer failed. UGX "+gross+" was restored to your wallet.");
+    }else{
+      const attempts=Number(fresh.get("verificationAttempts")??0)+1;
+      if(attempts>=12) payoutNotice(tx,id,uid,"review","Finance must verify this test transfer. Your balance remains reserved.");
+      tx.update(ref,{verificationAttempts:attempts,needsReview:attempts>=12,
+        checkPayoutAt:attempts>=12?FieldValue.delete():new Date(Date.now()+300000)});
+    }
+  });
+}
+export const dispatchSandboxPayout=onDocumentWritten({
+  document:"withdrawals/{id}",region:"us-central1",secrets:[FLUTTERWAVE_SECRET_KEY]
+},async event=>{
+  if(!event.data?.before.exists && event.data?.after.get("sandboxRevision")) await startSandboxPayout(event.params.id);
+});
+export const verifySandboxPayouts=onSchedule({
+  region:"us-central1",schedule:"every 10 minutes",secrets:[FLUTTERWAVE_SECRET_KEY],timeoutSeconds:180,maxInstances:1
+},async()=>{
+  if(!sandboxEnabled()) return;
+  const due=await db.collection("withdrawals").where("checkPayoutAt","<=",new Date()).limit(10).get();
+  for(const row of due.docs) {
+    try {await checkSandboxPayout(row.id);} catch {console.warn("Sandbox payout requires reconciliation");}
+  }
 });

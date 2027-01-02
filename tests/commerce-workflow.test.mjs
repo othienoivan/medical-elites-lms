@@ -39,16 +39,16 @@ test('guest identity requires the verified billing address',()=>{
   assert.equal(policy.validClaim('buyer@example.com','other@example.com',true),false);
   assert.equal(policy.validClaim('buyer@example.com','buyer@example.com',false),false);
 });
-const names=['tutorMinimum','automaticThreshold','checkTutorMinimum','assertActiveFinanceProfile','queueTutorPayout','mobileWithdrawalQuote','quoteTutorWithdrawal','requestFinanceWithdrawal','reviewFinanceWithdrawal','airtelDestination','completeFinanceWithdrawal','automaticallyDistributeMarketplaceRevenue','financePeriod','sellerSettlementStatus','checkoutCartIds','createMarketplaceCartCheckout','financeText','safeFinanceId','resolveMarketplaceCoupon','reserveDiscount','cartCoupon','settlement','guestKey','releaseDiscount','fulfilCommerceOrder','validateMarketplaceCoupon','createCommerceCheckout','reconcileCommercePayment'];
+const names=['postWithdrawal','sandboxPhone','sandboxApi','sandboxEnabled','startSandboxPayout','checkSandboxPayout','payoutNotice','tutorMinimum','automaticThreshold','checkTutorMinimum','assertActiveFinanceProfile','queueTutorPayout','mobileWithdrawalQuote','quoteTutorWithdrawal','requestFinanceWithdrawal','reviewFinanceWithdrawal','airtelDestination','completeFinanceWithdrawal','automaticallyDistributeMarketplaceRevenue','financePeriod','sellerSettlementStatus','checkoutCartIds','createMarketplaceCartCheckout','financeText','safeFinanceId','resolveMarketplaceCoupon','reserveDiscount','cartCoupon','settlement','guestKey','releaseDiscount','fulfilCommerceOrder','validateMarketplaceCoupon','createCommerceCheckout','reconcileCommercePayment'];
 const file=ts.createSourceFile('index.ts',source,ts.ScriptTarget.Latest,true);
 const slice=file.statements.filter(n=>names.includes(n.name?.text??n.declarationList?.declarations[0]?.name?.text)).map(n=>n.getText()).join('\n');
-function fixture(quote,project='medical-elites-lms-staging'){
+function fixture(quote,project='medical-elites-lms-staging',provider){
   const docs=new Map(),payments=[];
   function doc(path){
     const value=docs.get(path);
     const obj={id:path.split('/').pop(),path,exists:!!value,
       get:k=>k.split('.').reduce((v,k)=>v?.[k],value),
-      updateTime:{toDate:()=>new Date(1000)},set:async data=>write(path,data)};
+      update:async data=>write(path,data),updateTime:{toDate:()=>new Date(1000)},set:async data=>write(path,data)};
     return obj;
   }
   function write(path,data){
@@ -67,12 +67,12 @@ function fixture(quote,project='medical-elites-lms-staging'){
     financeProfile:async uid=>({get:k=>k==="role"&&["tutor","second"].includes(uid)?"tutor":null}),syntheticFinanceProfile:()=>({get:()=>null}),
     getAuth:()=>({getUserByEmail:async()=>null}),claimFinanceCommand:async()=>doc('commands/'+randomUUID()),
     safeCommerceReturnUrl:()=> 'https://example.test/student/purchases',
-    FieldValue:{serverTimestamp:()=>123,increment:inc=>({inc}),delete:()=>null},FLUTTERWAVE_SECRET_KEY:{value:()=>'fake'},
-    fetch:async(_,options)=>{if(quote)return {ok:true,json:async()=>({status:'success',data:quote(Number(new URL(_).searchParams.get('amount')))})};payments.push(JSON.parse(options.body));return{ok:true,json:async()=>({status:'success',data:{link:'https://checkout.flutterwave.com/fake'}})}},
+    FieldValue:{serverTimestamp:()=>123,increment:inc=>({inc}),delete:()=>null},FLUTTERWAVE_SECRET_KEY:{value:()=>provider?.key??'fake'},
+    fetch:async(_,options)=>{if(provider && !_.includes("/fee?"))return provider.fetch(_,options);if(quote)return {ok:true,json:async()=>({status:'success',data:quote(Number(new URL(_).searchParams.get('amount')))})};payments.push(JSON.parse(options.body));return{ok:true,json:async()=>({status:'success',data:{link:'https://checkout.flutterwave.com/fake'}})}},
     verifyFlutterwaveTransaction:async()=>({status:'successful',tx_ref:payments[0].tx_ref,currency:'UGX',amount:8000}),
     };
   const api={};
-  new Function('exports',...Object.keys(env),js(slice+'\nexport {queueTutorPayout,automaticallyDistributeMarketplaceRevenue,cartCoupon,settlement,reserveDiscount,fulfilCommerceOrder};'))(api,...Object.values(env));
+  new Function('exports',...Object.keys(env),js(slice+'\nexport {startSandboxPayout,checkSandboxPayout,queueTutorPayout,automaticallyDistributeMarketplaceRevenue,cartCoupon,settlement,reserveDiscount,fulfilCommerceOrder};'))(api,...Object.values(env));
   const guest={rawRequest:{ip:'test'},data:{code:' save ',couponCode:'SAVE',purpose:'marketplace',productId:'p',email:'guest@example.com',fullName:'Test',paymentMethod:'card'}};
   return {api,docs,payments,guest};
 }
@@ -283,8 +283,8 @@ test('Airtel linking requires separate finance review, exact number and current 
 
 test('one payment reference cannot settle two approved withdrawals',async()=>{
   const {docs,api}=fixture();
-  docs.set('wallets/w',{frozenBalance:20000,ownerId:'tutor'});
-  for(const id of ['one','two'])docs.set('withdrawals/'+id,{walletId:'w',status:'approved',amount:{amount:10000,currency:'UGX'}});
+  docs.set('wallets/w',{frozenBalance:20000,currency:'UGX',ownerId:'tutor'});
+  for(const id of ['one','two'])docs.set('withdrawals/'+id,{walletId:'w',ownerId:'tutor',status:'approved',amount:{amount:10000,currency:'UGX'}});
   const pay=(withdrawalId,externalReference)=>api.completeFinanceWithdrawal({auth:{uid:'finance'},data:{withdrawalId,externalReference}});
   await pay('one','ABC-100');
   await assert.rejects(pay('two',' abc-100 '),{code:'already-exists'});
@@ -360,8 +360,8 @@ test('UGX tutor minimum applies before fees and cannot be bypassed by skipping p
   await assert.rejects(request({amount:10000,...terms}),{code:'failed-precondition'});
 });
 
-function autoFixture(balance,project){
-  const f=fixture(()=>[{currency:'UGX',fee_type:'value',fee:1000}],project);
+function autoFixture(balance,project,provider){
+  const f=fixture(()=>[{currency:'UGX',fee_type:'value',fee:1000}],project,provider);
   const phone='256700000000';
   const wallet={ownerId:'tutor',ownerType:'tutor',currency:'UGX',status:'active',availableBalance:balance,lifetimeCredits:balance,frozenBalance:0};
   f.docs.set('wallets/tutor_tutor_UGX',wallet);
@@ -398,5 +398,56 @@ test('below threshold, unverified, frozen, wrong ownership and live wallets reta
     const prior=structuredClone(f.docs);
     await f.queue();
     assert.deepEqual(f.docs,prior);
+  }
+});
+
+async function payoutTest(status,override={},lost=false){
+  const provider={key:'FLWSECK_TEST-fixture',sends:0,async fetch(url,options){
+    if(options.method==='POST'){
+      provider.sends++;
+      provider.record={...JSON.parse(options.body),id:123,status,fee:1000,bank_code:'AIRTEL',...override};
+      if(lost)throw Error('timeout');
+    }
+    return {ok:true,json:async()=>({status:'success',data:url.includes('?reference=')?[provider.record]:provider.record})};
+  }};
+  const f=autoFixture(50000,undefined,provider);
+  await f.queue();
+  const [path,row]=[...f.docs].find(([k])=>k.startsWith('withdrawals/'));
+  const id=path.split('/')[1];
+  return {...f,provider,row,send:()=>f.api.startSandboxPayout(id),check:()=>f.api.checkSandboxPayout(id)};
+}
+test('lost response reconciles by reference, never resends or double debits',async()=>{
+  const f=await payoutTest('SUCCESSFUL',{},true);
+  await f.send();await f.send();await f.check();
+  assert.equal(f.provider.sends,1);
+  assert.equal(f.row.status,'paid');
+  assert.equal(f.wallet.lifetimeDebits,50000);
+  assert.equal(f.wallet.frozenBalance,0);
+  assert.equal([...f.docs.keys()].filter(k=>k.startsWith('notifications/')).length,2);
+});
+test('verified failure returns the whole debit once and notifies the tutor',async()=>{
+  const f=await payoutTest('FAILED');
+  await f.send();await f.check();
+  assert.equal(f.row.status,'failed');
+  assert.equal(f.wallet.availableBalance,50000);
+  assert.equal(f.wallet.frozenBalance,0);
+  assert.equal(f.wallet.lifetimeDebits,undefined);
+  assert([...f.docs.keys()].some(k=>k.endsWith('_failed')));
+});
+test('provider mismatches keep money reserved and escalate without sending again',async()=>{
+  for(const override of [{amount:1},{reference:'different'},{account_number:'256700000001'},{currency:'USD'},{fee:1},{bank_code:'MTN'},{status:'PENDING'}]){
+    const f=await payoutTest('SUCCESSFUL',override);
+    await f.send();
+    for(let i=0;i<11;i++)await f.check();
+    assert.equal(f.wallet.frozenBalance,50000);
+    assert.equal(f.row.needsReview,true);
+    assert.equal(f.provider.sends,1);
+  }
+});
+test('live keys and changed destinations never dispatch',async()=>{
+  for(const change of [f=>f.provider.key='live',f=>f.docs.get('airtelDestinations/tutor').revision='changed']){
+    const f=await payoutTest('SUCCESSFUL');
+    change(f);await f.send();
+    assert.equal(f.provider.sends,0);
   }
 });

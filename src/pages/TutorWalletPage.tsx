@@ -39,7 +39,9 @@ export default function TutorWalletPage() {
     try {
       // Backfill any fulfilled marketplace orders that pre-date automatic
       // revenue allocation. The backend operation is idempotent.
-      await FinanceService.reconcileTutorMarketplaceRevenue();
+      await FinanceService.reconcileTutorMarketplaceRevenue().catch(() => {
+        setError("Revenue sync is unavailable. Your wallet shows the last recorded balance.");
+      });
 
       const [walletRecords, withdrawalRecords, ledgerRecords] = await Promise.all([
         FinanceService.listOwnerWallets(currentUser.uid),
@@ -201,6 +203,8 @@ export default function TutorWalletPage() {
                   <div key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 p-4">
                     <div>
                       <p className="font-bold">{money(item.amount.amount, item.amount.currency)}</p>
+                      {item.sandboxReference && <p className="text-sm font-semibold">Sandbox simulation · No funds transferred</p>}
+                      {item.needsReview && <p>Awaiting finance review. Funds remain reserved.</p>}
                       {item.netPayout!=null && <p>Fee {money(item.transferFee)} · Net {money(item.netPayout)}</p>}
                       <p className="text-sm text-slate-500">{item.payoutMethod} · {item.payoutDestinationMasked ?? "Destination protected"}</p>
                     </div>

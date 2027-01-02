@@ -7,7 +7,7 @@ export type WalletOwnerType = "platform" | "institution" | "tutor" | "affiliate"
 export type LedgerDirection = "debit" | "credit";
 export type PaymentStatus = "pending" | "successful" | "failed" | "refunded";
 export type WalletStatus = "active" | "frozen" | "suspended" | "closed";
-export type WithdrawalStatus = "requested" | "approved" | "processing" | "paid" | "rejected" | "cancelled";
+export type WithdrawalStatus = "requested" | "approved" | "processing" | "paid" | "failed" | "rejected" | "cancelled";
 export type AccountingPeriodStatus = "open" | "closed" | "locked";
 
 export interface FinancePlan { id: string; name: string; audience: "institution" | "tutor" | "student"; price: Money; billingCycle: BillingCycle; entitlements: string[]; limits: Record<string, number>; commissionPercent: number; active: boolean; }
@@ -23,7 +23,7 @@ export interface Coupon { id: string; code: string; kind: "percentage" | "fixed"
 export type CommissionScope = "global" | "institution" | "tutor" | "course";
 export interface CommissionRule { id: string; name: string; scope?: CommissionScope; scopeId?: string; priority?: number; platformPercent: number; tutorPercent: number; institutionPercent: number; active: boolean; }
 export interface RevenueAllocation { beneficiaryType: "platform" | "institution" | "tutor"; beneficiaryId: string; walletId: string; amount: Money; percent: number; }
-export interface Withdrawal { transferFee?: number; netPayout?: number; id: string; walletId: string; ownerId: string; amount: Money; status: WithdrawalStatus; payoutMethod: string; payoutDestinationMasked?: string; requestedAt: string; reviewedAt?: string; reviewedBy?: string; rejectionReason?: string; }
+export interface Withdrawal { sandboxReference?: string; needsReview?: boolean; transferFee?: number; netPayout?: number; id: string; walletId: string; ownerId: string; amount: Money; status: WithdrawalStatus; payoutMethod: string; payoutDestinationMasked?: string; requestedAt: string; reviewedAt?: string; reviewedBy?: string; rejectionReason?: string; }
 export interface AccountingPeriod { id: string; label: string; startsAt: string; endsAt: string; status: AccountingPeriodStatus; }
 
 export function assertMoney(amount: number): void {
